@@ -59,7 +59,7 @@ A change should be resisted when it adds a user, a chain, an account, a dependen
 <!-- direction: author-approved 2026-12-04 -->
 
 1. Health first (2026-12): a failed live smoke or a TGV-wide outage reaches the owner on Telegram, and an outage cannot strip subscriptions.
-   Today 15 failed probes remove a subscription even during a TGV outage, and the alert, picker and dashboard still label the per-order cap as "剩余".
+   Today 15 failed probes remove a subscription even during a TGV outage, a failed catalogue lookup is still reported as "no match", and the alert, picker and dashboard still label the per-order cap as "剩余".
    This closes the "degraded" verdict he asked to fix on 2026-11-30.
 2. Fewer moving parts (2026-12): one credential source (project `.env`), and agent docs that match the code instead of being hand-synced.
 3. Finish multi-cinema and any-ticket-type support that the subscription model already half carries, only where a real use needs it.
