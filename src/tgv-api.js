@@ -10,7 +10,8 @@ function getTodayBusinessDate() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' });
 }
 
-const API_BASE = 'https://api.tgv.com.my/api/boxoffice/v1';
+// TGV_API_BASE is for the offline replay and the fixture recorder; production leaves it unset.
+const API_BASE = process.env.TGV_API_BASE || 'https://api.tgv.com.my/api/boxoffice/v1';
 
 // The content/v1 movie endpoints (movie_getbyitemkey / movie_getdetails /
 // movies_getnowshowing) started answering 404 in Nov 2026. The catalogue now
@@ -182,5 +183,6 @@ module.exports = {
   fetchMovieSessions,
   fetchTickets,
   isPromoSoldOut,
-  movieMetaCache
+  movieMetaCache,
+  API_BASE
 };

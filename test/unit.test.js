@@ -1,5 +1,6 @@
 'use strict';
 
+require('./support/isolate-data-file.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -10,7 +11,7 @@ const axios = require('axios');
 const monitor = require('../monitor.js');
 
 const SRC_DIR = path.join(__dirname, '..', 'src');
-const DATA_FILE = path.join(__dirname, '..', 'subscriptions.json');
+const { DATA_FILE } = require('../src/config.js');
 
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 

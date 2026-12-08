@@ -9,6 +9,7 @@
 // Every test mocks fs.writeFileSync first: src/store.js saveSubscriptions would
 // otherwise rewrite the real subscriptions.json, which test/unit.test.js hashes.
 
+require('./support/isolate-data-file.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

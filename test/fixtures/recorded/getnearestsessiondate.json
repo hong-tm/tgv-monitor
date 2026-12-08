@@ -1,0 +1,17 @@
+{
+  "endpoint": "moviesession_getnearestsessiondate",
+  "request": {
+    "cinemaid": "VIV",
+    "movieid": "79ed4ed8-a430-422f-bf41-56fbf4120b15"
+  },
+  "response": {
+    "success": true,
+    "error": null,
+    "results": {
+      "sessionfound": true,
+      "showtimemy": "2026-12-29T19:45:00",
+      "lastshowtimemy": "2026-12-29T19:45:00",
+      "cinemaid": "VIV"
+    }
+  }
+}

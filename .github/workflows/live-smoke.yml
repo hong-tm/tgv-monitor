@@ -37,3 +37,6 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Check the live TGV API contract
         run: npm run smoke:live
+      - name: Compare live response shapes with the recorded fixtures
+        if: ${{ !cancelled() }}
+        run: npm run contract:live

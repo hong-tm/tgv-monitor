@@ -3,6 +3,7 @@
 // §4.1 state-ownership semantics: subscriptions lives only in src/store.js behind
 // get/set accessors (never cloned), sessionCache is one stable Map instance.
 // These lock the two properties the module split relies on.
+require('./support/isolate-data-file.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 

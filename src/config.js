@@ -31,7 +31,8 @@ const TG_BOT_TOKEN = process.env.TG_BOT_TOKEN || fileCreds.TG_BOT_TOKEN || '';
 const TG_CHAT_ID = process.env.TG_CHAT_ID || fileCreds.TG_CHAT_ID || '';
 
 const CHECK_INTERVAL_MS = 60 * 1000;
-const DATA_FILE = path.join(__dirname, '..', 'subscriptions.json');
+// TGV_DATA_FILE lets tests and replays use a throwaway state file; production leaves it unset.
+const DATA_FILE = process.env.TGV_DATA_FILE || path.join(__dirname, '..', 'subscriptions.json');
 
 const COMMON_HEADERS = {
   'accept': 'application/json, text/plain, */*',
