@@ -1,0 +1,19 @@
+{
+  "endpoint": "moviesession_get",
+  "request": {
+    "cinemaid": "VIV",
+    "businessdate": "2026-12-09",
+    "movieid": "79ed4ed8-a430-422f-bf41-56fbf4120b15"
+  },
+  "response": {
+    "success": true,
+    "error": null,
+    "results": {
+      "businessday": {
+        "businessday": "2026-12-09",
+        "cinemas": []
+      },
+      "movies": null
+    }
+  }
+}

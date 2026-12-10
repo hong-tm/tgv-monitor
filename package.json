@@ -5,8 +5,10 @@
   "main": "monitor.js",
   "scripts": {
     "start": "node monitor.js",
-    "test": "node --test",
-    "smoke:live": "node scripts/live-smoke.js"
+    "test": "node --test \"test/**/*.test.js\"",
+    "smoke:live": "node scripts/live-smoke.js",
+    "fixtures:record": "node scripts/record-fixtures.js",
+    "contract:live": "node scripts/contract-check.js"
   },
   "keywords": [],
   "author": "",

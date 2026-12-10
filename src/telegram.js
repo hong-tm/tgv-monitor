@@ -5,9 +5,11 @@ const { TG_BOT_TOKEN, TG_CHAT_ID } = require('./config');
 // No IPv6 route on this host: pin IPv4 and skip the guaranteed-ENETUNREACH AAAA attempt
 const TG_HTTPS_AGENT = new https.Agent({ family: 4, keepAlive: true });
 const TG_TIMEOUT_MS = 35000;
+// Override only for the offline replay, which points this at a local fake Telegram.
+const TG_API_BASE = process.env.TG_API_BASE || 'https://api.telegram.org';
 
 async function callTgApi(method, data = {}, timeoutMs = TG_TIMEOUT_MS) {
-  const url = `https://api.telegram.org/bot${TG_BOT_TOKEN}/${method}`;
+  const url = `${TG_API_BASE}/bot${TG_BOT_TOKEN}/${method}`;
   try {
     const res = await axios.post(url, data, { timeout: timeoutMs, httpsAgent: TG_HTTPS_AGENT });
     return res.data;

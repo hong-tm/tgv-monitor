@@ -1,0 +1,39 @@
+{
+  "endpoint": "moviesession_getcinemamovies",
+  "request": {
+    "cinemaid": "VIV"
+  },
+  "response": {
+    "success": true,
+    "error": null,
+    "results": {
+      "cinemaid": "VIV",
+      "movieidlist": [
+        "70e5d0a6-119a-4de4-b5a8-4572ae3674b8",
+        "79ed4ed8-a430-422f-bf41-56fbf4120b15",
+        "c8b6d50b-52c8-46e8-904f-c0a173ddf91e",
+        "94eab900-4fc1-488c-bff1-9e2f3efa1b0a",
+        "444c237e-31e4-4f2d-af61-48dd8a6fdd7f",
+        "cdb82023-0c8f-4579-8757-63daaf19a514",
+        "ca175190-a8f5-4d03-9477-04b2adcf8c1b",
+        "cf8350cf-5e1d-436c-a63f-30fc3404a618",
+        "4da0e10b-91d2-48fd-bc39-755141826fb0",
+        "35f26f91-1df6-4ddc-b033-6fb75aee021e",
+        "7c0fa80f-6b9a-4187-a693-b68074bb9b73",
+        "53e12156-5607-484e-a9e3-24efe745992a",
+        "16421215-e310-429e-8303-dea05d51f8dd",
+        "831d2dcf-d9ac-4c4c-9eca-28960f6422ec",
+        "e5258fbc-6225-4a46-94a1-755f0bb77e25",
+        "a43b854f-7ebe-475c-9200-ad26eb1240b1",
+        "50fd60b1-3a28-4b16-9c36-b1492fc5dec4",
+        "990a5b5b-f653-4323-8900-8c810eae60cd",
+        "14a0a7ed-76e3-4f3b-92de-4690c17c8075",
+        "c3b26ab4-d6f1-4cfd-8fd8-465291e9db23",
+        "b65a0656-79e0-4d22-ae4b-eb193529899c",
+        "918fd2fc-ec99-474a-9a01-eea76919252a",
+        "d549be0d-9c9d-4d5b-b8e7-96d77ba792b8",
+        "b744fde4-925b-420d-9713-80eb3489ee9f"
+      ]
+    }
+  }
+}

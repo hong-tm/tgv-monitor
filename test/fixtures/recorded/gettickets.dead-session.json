@@ -1,0 +1,17 @@
+{
+  "endpoint": "moviesession_gettickets",
+  "request": {
+    "cinemaid": "VIV",
+    "sessionid": "1",
+    "areacategorycodes": "0000000009,0000000027,0000000005",
+    "usetemplateuser": true
+  },
+  "response": {
+    "success": false,
+    "error": {
+      "code": "EX-V",
+      "message": "Error Getting Tickets"
+    },
+    "results": false
+  }
+}

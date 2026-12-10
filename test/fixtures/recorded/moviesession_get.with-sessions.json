@@ -1,0 +1,307 @@
+{
+  "endpoint": "moviesession_get",
+  "request": {
+    "cinemaid": "VIV",
+    "businessdate": "2026-12-09",
+    "movieid": "70e5d0a6-119a-4de4-b5a8-4572ae3674b8"
+  },
+  "response": {
+    "success": true,
+    "error": null,
+    "results": {
+      "businessday": {
+        "businessday": "2026-12-09",
+        "cinemas": [
+          {
+            "cinemaid": "VIV",
+            "name": "VIVACITY KUCHING",
+            "experiences": "",
+            "extdata": {
+              "exp": [
+                "imax",
+                "beanie",
+                "deluxe",
+                "junior-hotwheel"
+              ],
+              "cinema": {
+                "id": "VIV",
+                "meta": {
+                  "name": "",
+                  "description": ""
+                },
+                "mapurl": "https://maps.google.com/maps?q=TGV%20Vivacity%20Megamall&t=&z=13&ie=UTF8&iwloc=&output=embed",
+                "address": "Unit A01, Level 3, Vivacity Megamall, Jalan Wan Alwi, 93350 Kuching, Sarawak, Malaysia",
+                "keyword": "vivacity-kuching",
+                "features": [],
+                "latitude": "1.5270699",
+                "location": "sarawak",
+                "longitude": "110.367959",
+                "description": "",
+                "parkinginfo": "Level P9 & P7",
+                "openingHours": [],
+                "addressRegion": "",
+                "nearbycinemas": [],
+                "addressLocality": "",
+                "addressPostcode": ""
+              },
+              "folderkey": "viv"
+            },
+            "movies": [
+              {
+                "movieid": "70e5d0a6-119a-4de4-b5a8-4572ae3674b8",
+                "experiences": [
+                  {
+                    "experience": "beanie",
+                    "sessions": [
+                      {
+                        "sessionid": "162090",
+                        "cinemaid": "VIV",
+                        "scheduledfilmid": "HO00026275",
+                        "showtimemy": "2026-12-09T21:00:00",
+                        "screenname": "Beanie",
+                        "businessdate": "2026-12-09",
+                        "experience": "beanie",
+                        "seattypes": "BEANIE",
+                        "status": 1,
+                        "movieid": "70e5d0a6-119a-4de4-b5a8-4572ae3674b8",
+                        "extdata": {
+                          "seattype": [
+                            "BEANIE"
+                          ],
+                          "areacategorycodes": [
+                            "0000000005"
+                          ],
+                          "conceptattributenames": [
+                            "BEANIE "
+                          ],
+                          "sessionattributenames": []
+                        },
+                        "seatstatus": null
+                      }
+                    ]
+                  },
+                  {
+                    "experience": "deluxe",
+                    "sessions": [
+                      {
+                        "sessionid": "162124",
+                        "cinemaid": "VIV",
+                        "scheduledfilmid": "HO00026274",
+                        "showtimemy": "2026-12-09T14:00:00",
+                        "screenname": "Cinema 3",
+                        "businessdate": "2026-12-09",
+                        "experience": "deluxe",
+                        "seattypes": "SINGLE",
+                        "status": 1,
+                        "movieid": "70e5d0a6-119a-4de4-b5a8-4572ae3674b8",
+                        "extdata": {
+                          "seattype": [
+                            "SINGLE"
+                          ],
+                          "areacategorycodes": [
+                            "0000000009"
+                          ],
+                          "conceptattributenames": [
+                            "2D"
+                          ],
+                          "sessionattributenames": [
+                            "DELUXE"
+                          ]
+                        },
+                        "seatstatus": null
+                      },
+                      {
+                        "sessionid": "162563",
+                        "cinemaid": "VIV",
+                        "scheduledfilmid": "HO00026274",
+                        "showtimemy": "2026-12-09T18:35:00",
+                        "screenname": "Cinema 2",
+                        "businessdate": "2026-12-09",
+                        "experience": "deluxe",
+                        "seattypes": "SINGLE",
+                        "status": 1,
+                        "movieid": "70e5d0a6-119a-4de4-b5a8-4572ae3674b8",
+                        "extdata": {
+                          "seattype": [
+                            "SINGLE"
+                          ],
+                          "areacategorycodes": [
+                            "0000000009"
+                          ],
+                          "conceptattributenames": [
+                            "2D"
+                          ],
+                          "sessionattributenames": [
+                            "DELUXE"
+                          ]
+                        },
+                        "seatstatus": null
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "movies": [
+        {
+          "assets": [
+            {
+              "assetkey": "banner-desktop",
+              "folderkey": "inherit",
+              "priority": 0,
+              "status": 1,
+              "description": "Inherit Desktop Banner | Inherit | TGV Cinemas",
+              "extdata": {
+                "fileinfo": {
+                  "contenttype": "image/jpeg",
+                  "filepath": "assets/inherit/db995e3c-df82-4332-b176-72e4bb0ceec7/db995e3c-df82-4332-b176-72e4bb0ceec7.jpg",
+                  "fileurl": "https://d9s3e2ooa0od7.cloudfront.net/assets/inherit/db995e3c-df82-4332-b176-72e4bb0ceec7/db995e3c-df82-4332-b176-72e4bb0ceec7.jpg"
+                },
+                "ext": null
+              }
+            },
+            {
+              "assetkey": "banner-mobile",
+              "folderkey": "inherit",
+              "priority": 0,
+              "status": 1,
+              "description": "Inherit Mobile Banner | Inherit | TGV Cinemas",
+              "extdata": {
+                "fileinfo": {
+                  "contenttype": "image/jpeg",
+                  "filepath": "assets/inherit/6d7bfec5-9e08-4e55-90d8-c5c01bb6182d/6d7bfec5-9e08-4e55-90d8-c5c01bb6182d.jpg",
+                  "fileurl": "https://d9s3e2ooa0od7.cloudfront.net/assets/inherit/6d7bfec5-9e08-4e55-90d8-c5c01bb6182d/6d7bfec5-9e08-4e55-90d8-c5c01bb6182d.jpg"
+                },
+                "ext": null
+              }
+            },
+            {
+              "assetkey": "poster",
+              "folderkey": "inherit",
+              "priority": 0,
+              "status": 1,
+              "description": "Inherit Movie Poster Banner | Inherit | TGV Cinemas",
+              "extdata": {
+                "fileinfo": {
+                  "contenttype": "image/jpeg",
+                  "filepath": "assets/inherit/74b0969a-c0a2-4fb6-b6fb-670dc2a67e1c/74b0969a-c0a2-4fb6-b6fb-670dc2a67e1c.jpg?v=51682e74-d558-4f82-b67c-bf786dddeecc",
+                  "fileurl": "https://d9s3e2ooa0od7.cloudfront.net/assets/inherit/74b0969a-c0a2-4fb6-b6fb-670dc2a67e1c/74b0969a-c0a2-4fb6-b6fb-670dc2a67e1c.jpg?v=51682e74-d558-4f82-b67c-bf786dddeecc"
+                },
+                "ext": null
+              }
+            },
+            {
+              "assetkey": "thumbnail",
+              "folderkey": "inherit",
+              "priority": 0,
+              "status": 1,
+              "description": "",
+              "extdata": {
+                "fileinfo": {
+                  "contenttype": "image/jpeg",
+                  "filepath": "assets/inherit/8b60f45a-e53a-4ecf-8d71-76efee347110/8b60f45a-e53a-4ecf-8d71-76efee347110.jpg",
+                  "fileurl": "https://d9s3e2ooa0od7.cloudfront.net/assets/inherit/8b60f45a-e53a-4ecf-8d71-76efee347110/8b60f45a-e53a-4ecf-8d71-76efee347110.jpg"
+                },
+                "ext": null
+              }
+            }
+          ],
+          "recid": "70e5d0a6-119a-4de4-b5a8-4572ae3674b8",
+          "itemkey": "inherit",
+          "name": "Inherit",
+          "folderkey": null,
+          "shortcontent": null,
+          "fullcontent": null,
+          "status": 1,
+          "pubdateutc": "2026-11-16T00:50:49.996Z",
+          "extdata": {
+            "exp": [
+              "beanie",
+              "deluxe",
+              "indulge"
+            ],
+            "tags": [
+              "Horror Thriller",
+              "Thai Jap Kor Viet"
+            ],
+            "promo": null,
+            "folderkey": "inherit",
+            "movieinfo": {
+              "cast": "Davika Hoorne, Thitiya Jirapornsilp, Sinjai Plengpanich, Warattaya Nilkuha, Trin Setthachoke, Pongsatorn Jongwilas, Pakin Kunaanuwit, Chayanon Phakthin",
+              "lang": "Thai",
+              "meta": {
+                "name": "Inherit | Latest TGV Cinemas Showtimes",
+                "description": "Book your Inherit tickets at your nearest TGV Cinemas with the latest Inherit showtimes."
+              },
+              "genre": [
+                "Horror"
+              ],
+              "emblem": [],
+              "rating": "16",
+              "hocodes": [
+                "HO00026279",
+                "HO00026278",
+                "HO00026277",
+                "HO00026276",
+                "HO00026275",
+                "HO00026274"
+              ],
+              "preview": {
+                "type": "image",
+                "actionparam": "banner-mobile"
+              },
+              "toptext": "",
+              "director": "Banjong Pisanthanakun",
+              "synopsis": "<div>The fate of 18-year-old Oui (Thitiya Jirapornsilp) and her family is about to change forever when Woranart (Davika Hoorne), an 85-year-old grandmother who vanished over 50 years ago, suddenly reappears as a stunning young woman bearing a mysterious centipede tattoo.</div>\n<div><br>From the day Woranart moves in, all Buddha statues in the house are removed and promptly replaced with a terrifying ancient statue, and soon the family is haunted by an unearthly presence. As Sudaduang (Sinjai Plengpanich) suspects Woranart is behind the horror, her husband, Olarn (Trin Setthachoke), and their two sons, Ratcharot (Phueak-Pongsathorn) and Rangsan (Mark-Pakin), seek to expose the true demonic nature of their creepy grandma.</div>\n<div><br>But a far more terrifying truth awaits, as Oui is being targeted as the chosen heir to inherit Woranart's demonic legacy.</div>",
+              "distributor": "",
+              "runtimemins": 130,
+              "movieTrailer": "",
+              "subtitlelang": [
+                "Bahasa Melayu",
+                "English",
+                "Chinese"
+              ],
+              "hocodedetails": [
+                {
+                  "title": "[BED] INHERIT [THAI]",
+                  "hocode": "HO00026279"
+                },
+                {
+                  "title": "[BEREX] INHERIT [THAI]",
+                  "hocode": "HO00026278"
+                },
+                {
+                  "title": "[INDULGE] INHERIT [THAI]",
+                  "hocode": "HO00026277"
+                },
+                {
+                  "title": "[ONYX] INHERIT [THAI]",
+                  "hocode": "HO00026276"
+                },
+                {
+                  "title": "[B] INHERIT [THAI]",
+                  "hocode": "HO00026275"
+                },
+                {
+                  "title": "INHERIT [THAI]",
+                  "hocode": "HO00026274"
+                }
+              ],
+              "releasedatemy": "2026-11-26",
+              "stateinactive": [],
+              "staticContent": "",
+              "previewDesktop": {
+                "type": "image",
+                "actionparam": "banner-desktop"
+              },
+              "trailerGallery": []
+            }
+          }
+        }
+      ]
+    }
+  }
+}

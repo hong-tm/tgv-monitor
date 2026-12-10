@@ -39,8 +39,11 @@ tgv-monitor/
 │   ├── probe.js          # 118 lines: probeRunning, runProbeCycle
 │   └── app.js            # 64 lines: lastUpdateId, skipBacklog, startTelegramPolling, main
 ├── scripts/
-│   └── live-smoke.js     # read-only contract check against the real TGV API (`npm run smoke:live`)
-├── test/                 # 5 files, 1966 lines; node:test, offline (axios stubbed), 93 tests
+│   ├── live-smoke.js     # read-only contract check against the real TGV API (`npm run smoke:live`)
+│   ├── record-fixtures.js  # records sanitized live responses into test/fixtures/recorded (`npm run fixtures:record`)
+│   ├── contract-check.js   # live response shapes vs the fixtures (`npm run contract:live`, daily in live-smoke.yml)
+│   └── lib/              # tgv-walk.js (shared read-only request walk), shape.js (shape fingerprint + drift)
+├── test/                 # node:test, offline, 99 tests; replay-e2e.test.js replays test/fixtures/recorded against local fakes (support/fakes.js); support/isolate-data-file.js points TGV_DATA_FILE at a temp file
 │   ├── child-process.test.js              # 73 lines: CLI / entry-shim smoke tests
 │   ├── classifier.test.js                 # 176 lines: classifyInput unit tests
 │   ├── handlers-characterization.test.js  # 829 lines: handler integration / characterization tests
@@ -71,7 +74,7 @@ Dependency direction (acyclic): `config`/`util`/`payload` → none; `input-class
 | Persistence | `loadSubscriptions` / `saveSubscriptions` | src/store.js; synchronous fs, single state file |
 | Bot command registration | `setupBotCommands` | src/telegram.js |
 | Telegram transport | `callTgApi` / `notifyUser` | src/telegram.js; raw API, HTML parse_mode |
-| Tests | `test/` | `npm test`; offline, axios stubbed, 93 tests |
+| Tests | `test/` | `npm test`; offline, 99 tests (most stub axios; replay-e2e replays recorded responses against a fake TGV and fake Telegram) |
 | Process / ops | `ecosystem.config.js` | pm2 app name and script must match the live process |
 ## CODE MAP
 Split across `src/`; `monitor.js` is a thin pm2 entry shim. It re-exports only `escapeHtml parseCallback runProbeCycle startTelegramPolling getSubscriptions setSubscriptions`, so `probeRunning`, `lastUpdateId`, `safeDecode`, `loadSubscriptions`, `saveSubscriptions`, `sessionCache`, `cacheSession`, `upsertSubscription`, `classifyInput`, `sendHelp`, `sendSubscriptionList` and `setupBotCommands` are reachable only through their own module.
@@ -136,7 +139,7 @@ Split across `src/`; `monitor.js` is a thin pm2 entry shim. It re-exports only `
 node monitor.js              # run the bot in foreground (long-running)
 npm start                    # same as node monitor.js
 npm install                  # restore deps (axios only)
-npm test                     # node --test; test/ offline, axios stubbed, 93 tests
+npm test                     # node --test; test/ offline, 99 tests (TGV_DATA_FILE temp state file; TGV_API_BASE / TG_API_BASE point the replay at local fakes)
 npm run smoke:live           # read-only check of the real TGV API contract (no credentials, no Telegram); also runs daily in .github/workflows/live-smoke.yml
 pm2 startOrRestart ecosystem.config.js   # (re)start under pm2
 ```
