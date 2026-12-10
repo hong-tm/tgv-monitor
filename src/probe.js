@@ -14,9 +14,10 @@ async function runProbeCycle() {
     const now = new Date().toLocaleTimeString('zh-CN', { timeZone: 'Asia/Kuala_Lumpur' });
     let dirty = false;
 
-    for (let i = getSubscriptions().length - 1; i >= 0; i--) {
-      const sub = getSubscriptions()[i];
-      if (!sub) continue;
+    // Iterate a copy: /del replaces the live array mid-cycle, and indexing the
+    // new array with old positions would skip one sub and probe another twice.
+    for (const sub of getSubscriptions().slice().reverse()) {
+      if (!getSubscriptions().includes(sub)) continue;
 
       try {
         const tickets = await fetchTickets(sub.cinemaId, sub.sessionId, sub.areaCategory);
@@ -24,8 +25,7 @@ async function runProbeCycle() {
         if (!getSubscriptions().includes(sub)) continue;
         sub.failCount = 0;
 
-        if (!tickets || tickets.length === 0) continue;
-
+        // An empty list falls through: nothing is on sale, so delivered codes re-arm.
         let availableCodes = [];
         let matchedDescriptions = [];
 
@@ -37,7 +37,8 @@ async function runProbeCycle() {
 
             if (quota > 0 && !limitReached) {
               availableCodes.push(code);
-              matchedDescriptions.push(`🎫 <b>${escapeHtml(t.description)}</b> (剩余: ${quota} 张 | RM${t.priceInCents / 100})`);
+              // quantityAvailablePerOrder is the per-order cap, not remaining stock.
+              matchedDescriptions.push(`🎫 <b>${escapeHtml(t.description)}</b> (RM${t.priceInCents / 100})`);
             }
           }
         }
@@ -87,6 +88,13 @@ async function runProbeCycle() {
         // Same guard as the success path: a sub deleted while the fetch was in
         // flight must not earn strikes or a removal notice.
         if (!getSubscriptions().includes(sub)) continue;
+        // Network, timeout and HTTP failures pause the strike count: a TGV or
+        // host outage must not remove subscriptions. Only TGV's explicit
+        // dead-session answer counts.
+        if (!err || !err.tgvRejected) {
+          console.error(`[Probe] 探测暂停计数 (${sub.cinemaId}/${sub.sessionId}) failCount=${sub.failCount || 0}: ${err && err.message}`);
+          continue;
+        }
         sub.failCount = (sub.failCount || 0) + 1;
         console.error(`[Probe] 探测失败 (${sub.cinemaId}/${sub.sessionId}) failCount=${sub.failCount}: ${err.message}`);
         if (sub.failCount >= 15) {

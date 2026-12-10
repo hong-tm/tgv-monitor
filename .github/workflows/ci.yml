@@ -34,3 +34,5 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Run offline tests
         run: npm test
+      - name: Run oracle properties
+        run: npm run test:oracles

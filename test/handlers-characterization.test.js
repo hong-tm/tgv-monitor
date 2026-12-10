@@ -700,7 +700,7 @@ test('the ticket picker marks a limit-reached promo as sold out instead of showi
   );
   assert.equal(
     buttons.find((b) => b.callback_data === 'sub|VIV|157699|3988').text,
-    '🎟️ SINGLE (RM20) [剩余:20]'
+    '🎟️ SINGLE (RM20) [有票]'
   );
 });
 
@@ -784,7 +784,7 @@ test('a typed title containing a hyphen matches the hyphenated catalogue name', 
   assert.equal(await fetchMovieByItemKey('-'), null, 'a bare dash must not match every title');
 });
 
-test('the dashboard hides the per-order cap for a sold-out promo and shows it while on sale', async (t) => {
+test('the dashboard never shows the per-order cap as remaining stock', async (t) => {
   isolate(t);
   mockWrites(t);
   const { sendRealtimeDashboard } = require('../src/views.js');
@@ -802,7 +802,8 @@ test('the dashboard hides the per-order cap for a sold-out promo and shows it wh
 
   const text = lastSend(sent).payload.text;
   assert.match(text, /<b>Promo<\/b> \(RM6\): 🔴 额度已尽\n/);
-  assert.match(text, /<b>Adult<\/b> \(RM20\): 🟢 <b>有票可抢<\/b> \[剩余: 10\]\n/);
+  assert.match(text, /<b>Adult<\/b> \(RM20\): 🟢 <b>有票可抢<\/b>\n/);
+  assert.ok(!text.includes('剩余'), 'the per-order cap is not labelled as remaining stock');
 });
 
 test('a sub deleted while its probe fetch fails earns no strike and no removal notice', async (t) => {

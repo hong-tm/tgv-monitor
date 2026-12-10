@@ -82,9 +82,11 @@ async function showTicketSelection(cinemaId, sessionId, movieName, showTime) {
       const quota = t.quantityAvailablePerOrder;
       const isPromo = t.descriptionAlt?.includes('PROMO') || t.longDescription?.includes('Limit Reached');
       const soldOut = isPromoSoldOut(t);
+      // quota is the per-order cap, not remaining stock: show status only
+      const status = quota > 0 && !soldOut ? '有票' : soldOut ? '今日额度已尽' : '暂无票';
 
       inlineKeyboard.push([{
-        text: `${isPromo ? '🔥' : '🎟️'} ${name} (RM${price}) [${soldOut ? '今日额度已尽' : `剩余:${quota}`}]`,
+        text: `${isPromo ? '🔥' : '🎟️'} ${name} (RM${price}) [${status}]`,
         callback_data: `sub|${cinemaId}|${sessionId}|${code}`
       }]);
     }
@@ -130,9 +132,9 @@ async function sendRealtimeDashboard(messageIdToEdit = null) {
         }
         const quota = t.quantityAvailablePerOrder;
         const limitReached = isPromoSoldOut(t);
-        // quota is the per-order cap and stays >0 after the daily limit; only show it while on sale
+        // quota is the per-order cap and stays >0 after the daily limit; never show it as stock
         const onSale = quota > 0 && !limitReached;
-        const status = onSale ? `🟢 <b>有票可抢</b> [剩余: ${quota}]` : '🔴 额度已尽';
+        const status = onSale ? '🟢 <b>有票可抢</b>' : '🔴 额度已尽';
         block += `  • <b>${escapeHtml(t.description)}</b> (RM${t.priceInCents / 100}): ${status}\n`;
       }
     } catch (e) {

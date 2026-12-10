@@ -262,7 +262,8 @@ test('runProbeCycle removes a 15x-failed session only once the removal notice is
       sent.push(1);
       return { data: { ok: true, result: {} } };
     }
-    throw new Error('tgv down'); // fetchTickets fails -> failCount climbs
+    // TGV's dead-session answer; only this counts as a strike (a network error pauses)
+    return { data: { success: false, error: { code: 'EX-V', message: 'Invalid session' } } };
   });
   const mk = () => ({ sessionId: '90000005', cinemaId: 'VIV', movieTitle: 'M', showTime: '20:30', areaCategory: '0000000009', targetCodes: ['5785'], targetDetails: {}, alerted: false, failCount: 0 });
   monitor.setSubscriptions([mk()]);
@@ -292,7 +293,7 @@ test('runProbeCycle removal splices the right entry when /del lands during the r
       if (!delLanded) { delLanded = true; monitor.setSubscriptions(monitor.getSubscriptions().filter(s => s.sessionId !== 'A')); }
       return { data: { ok: true, result: {} } };
     }
-    throw new Error('tgv down');
+    return { data: { success: false, error: { code: 'EX-V', message: 'Invalid session' } } };
   });
   const mk = (id, fc) => ({ sessionId: id, cinemaId: 'VIV', movieTitle: id, showTime: '20:30', areaCategory: '0000000009', targetCodes: ['5785'], targetDetails: {}, alerted: false, failCount: fc });
   monitor.setSubscriptions([mk('A', 0), mk('CAND', 15), mk('Z', 0)]);
@@ -302,6 +303,65 @@ test('runProbeCycle removal splices the right entry when /del lands during the r
   const names = monitor.getSubscriptions().map(s => s.sessionId);
   assert.ok(!names.includes('CAND'), 'the dead candidate is removed');
   assert.ok(names.includes('Z'), 'the healthy Z must survive a stale-index splice');
+});
+
+test('runProbeCycle: a TGV outage pauses strikes instead of removing the subscription', async (t) => {
+  t.mock.method(fs, 'writeFileSync', () => {});
+  t.mock.method(fs, 'renameSync', () => {});
+  t.mock.method(console, 'error', () => {});
+  const sent = [];
+  t.mock.method(axios, 'post', async (url) => {
+    if (url.includes('api.telegram.org')) { sent.push(1); return { data: { ok: true, result: {} } }; }
+    throw Object.assign(new Error('getaddrinfo EAI_AGAIN api.tgv.com.my'), { code: 'EAI_AGAIN' });
+  });
+  monitor.setSubscriptions([{ sessionId: '90000011', cinemaId: 'VIV', movieTitle: 'M', showTime: '', areaCategory: '0000000009', targetCodes: ['5785'], alertedCodes: [], alerted: false, failCount: 3 }]);
+  t.after(() => monitor.setSubscriptions([]));
+
+  for (let i = 0; i < 20; i++) await monitor.runProbeCycle();
+  assert.equal(monitor.getSubscriptions().length, 1, 'an outage must not remove the subscription');
+  assert.equal(monitor.getSubscriptions()[0].failCount, 3, 'an outage neither adds nor clears strikes');
+  assert.equal(sent.length, 0, 'no removal notice during an outage');
+});
+
+test('runProbeCycle: an empty ticket list re-arms a delivered code, so its reopening alerts again', async (t) => {
+  t.mock.method(fs, 'writeFileSync', () => {});
+  t.mock.method(fs, 'renameSync', () => {});
+  t.mock.method(console, 'error', () => {});
+  const alerts = [];
+  let tickets = [];
+  t.mock.method(axios, 'post', async (url, data) => {
+    if (url.includes('api.telegram.org')) { alerts.push(data.text); return { data: { ok: true, result: {} } }; }
+    return { data: { success: true, results: { tickets } } };
+  });
+  monitor.setSubscriptions([{ sessionId: '90000012', cinemaId: 'VIV', movieTitle: 'M', showTime: '', areaCategory: '0000000009', targetCodes: ['5785'], alertedCodes: ['5785'], alerted: true, failCount: 0 }]);
+  t.after(() => monitor.setSubscriptions([]));
+
+  tickets = [];
+  await monitor.runProbeCycle();
+  tickets = [{ ticketTypeCode: '5785', description: 'Promo', priceInCents: 600, quantityAvailablePerOrder: 20, longDescription: '' }];
+  await monitor.runProbeCycle();
+  assert.equal(alerts.length, 1, 'the reopened code alerts');
+  assert.ok(alerts[0].includes('(RM6)'), 'the alert shows the price');
+  assert.ok(!alerts[0].includes('剩余'), 'the per-order cap is not labelled as remaining stock');
+});
+
+test('runProbeCycle: /del mid-cycle does not make another subscription get probed twice', async (t) => {
+  t.mock.method(fs, 'writeFileSync', () => {});
+  t.mock.method(fs, 'renameSync', () => {});
+  t.mock.method(console, 'error', () => {});
+  const probed = [];
+  t.mock.method(axios, 'post', async (url, data) => {
+    if (url.includes('api.telegram.org')) return { data: { ok: true, result: {} } };
+    if (probed.length === 0) monitor.setSubscriptions(monitor.getSubscriptions().filter(s => s.sessionId !== 'A'));
+    probed.push(data.sessionid);
+    return { data: { success: true, results: { tickets: [] } } };
+  });
+  const mk = (id) => ({ sessionId: id, cinemaId: 'VIV', movieTitle: id, showTime: '', areaCategory: '0000000009', targetCodes: ['5785'], alertedCodes: [], alerted: false, failCount: 0 });
+  monitor.setSubscriptions([mk('A'), mk('B'), mk('C')]);
+  t.after(() => monitor.setSubscriptions([]));
+
+  await monitor.runProbeCycle();
+  assert.deepEqual([...probed].sort(), ['B', 'C'], 'each remaining subscription is probed exactly once');
 });
 
 test('adding an unavailable code does not re-announce the old code, and a newly opened code still alerts', async (t) => {
