@@ -174,3 +174,10 @@ test('case 16: undecodable itemkey is kept raw instead of throwing', () => {
   assert.equal(r.kind, 'seat-link');
   assert.equal(r.itemKey, '%zz');
 });
+
+test('a title starting with "add" or "uuid" is searched as typed, not cut after the command word', () => {
+  assert.deepEqual(classifyInput('Addams Family'), { kind: 'search', input: 'Addams Family' });
+  assert.deepEqual(classifyInput('Uuidx Movie'), { kind: 'search', input: 'Uuidx Movie' });
+  assert.deepEqual(classifyInput('add 162656'), { kind: 'session', input: '162656' });
+  assert.equal(classifyInput('@tgvbot /uuid https://www.tgv.com.my/select-seats/x/2026-12-11/VIV/157699').isExplicitUuidCmd, true);
+});

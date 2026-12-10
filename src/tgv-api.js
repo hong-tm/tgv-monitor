@@ -170,7 +170,11 @@ async function fetchTickets(cinemaId, sessionId, areaCategory = DEFAULT_AREA_CAT
   // auto-removal would never fire; throw so callers treat it as a failure.
   if (body && body.success === false) {
     const err = body.error || {};
-    throw new Error(`TGV API ${err.code || 'ERR'}: ${err.message || 'request rejected'}`);
+    const rejected = new Error(`TGV API ${err.code || 'ERR'}: ${err.message || 'request rejected'}`);
+    // Marks TGV's own answer, as opposed to a network or HTTP failure: only
+    // this one counts toward auto-removal (an outage must not strip subs).
+    rejected.tgvRejected = true;
+    throw rejected;
   }
   return body?.results?.tickets || [];
 }

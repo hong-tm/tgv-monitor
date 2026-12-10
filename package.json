@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node monitor.js",
     "test": "node --test",
+    "test:oracles": "vitest run --config vitest.config.mts",
     "smoke:live": "node scripts/live-smoke.js"
   },
   "keywords": [],
@@ -14,5 +15,10 @@
   "type": "commonjs",
   "dependencies": {
     "axios": "^1.21.1"
+  },
+  "devDependencies": {
+    "@tanstack/oracles": "^0.0.1",
+    "fast-check": "^4.11.0",
+    "vitest": "^4.1.12"
   }
 }

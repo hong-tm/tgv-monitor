@@ -8,7 +8,7 @@ A Telegram bot that watches TGV Cinemas (Malaysia) promo-ticket availability and
 - One-tap subscribe to every promo ticket type of a session (`suball`), or pick types individually
 - Availability rule: `quantityAvailablePerOrder > 0` and the daily promo limit not reached (`Today's Promotion Limit Reached`)
 - `/check` live ticket dashboard (refreshes in place via inline button), `/list`, `/del`, `/status`
-- Auto-removes offline sessions after 15 consecutive probe failures; a sold-out ticket type re-arms and alerts again when it reopens
+- Auto-removes a session after TGV answers 15 consecutive times that it is dead (network or TGV outages pause the count); a sold-out ticket type re-arms and alerts again when it reopens, including after an empty ticket list
 
 ## Architecture
 
