@@ -40,17 +40,17 @@ tgv-monitor/
 │   └── app.js            # 64 lines: lastUpdateId, skipBacklog, startTelegramPolling, main
 ├── scripts/
 │   └── live-smoke.js     # read-only contract check against the real TGV API (`npm run smoke:live`)
-├── test/                 # 5 files, 2034 lines; node:test, offline (axios stubbed), 97 tests
+├── test/                 # 5 files, 2043 lines; node:test, offline (axios stubbed), 98 tests
+│   ├── child-process.test.js              # 73 lines: CLI / entry-shim smoke tests
+│   ├── classifier.test.js                 # 192 lines: classifyInput unit tests
+│   ├── handlers-characterization.test.js  # 830 lines: handler integration / characterization tests
+│   ├── store.test.js                      # 233 lines: store accessor and upsertSubscription tests
+│   └── unit.test.js                       # 715 lines: callback_data byte-budget + source-level invariants
 ├── oracles/              # 3 files; @tanstack/oracles properties run by Vitest (`npm run test:oracles`), offline
 │   ├── probe-alerts.oracle.mjs      # runProbeCycle: delivery, dedup, outage pause, alert copy, saves, reentrancy, log
-│   ├── input-classifier.oracle.mjs  # classifyInput: whole-word command prefix, seat-link fields
-│   └── callback-payload.oracle.mjs  # parseCallback: emitted and legacy payload round trip
+│   ├── input-classifier.oracle.mjs  # classifyInput: routing by shape (whole-word command prefix, links, uuid), seat-link fields
+│   └── callback-payload.oracle.mjs  # parseCallback: emitted and legacy payload round trip (parseCallback, safeDecode)
 ├── vitest.config.mts     # oracle-only Vitest config (include oracles/**/*.oracle.mjs; sets TZ=UTC)
-│   ├── child-process.test.js              # 73 lines: CLI / entry-shim smoke tests
-│   ├── classifier.test.js                 # 176 lines: classifyInput unit tests
-│   ├── handlers-characterization.test.js  # 829 lines: handler integration / characterization tests
-│   ├── store.test.js                      # 233 lines: store accessor and upsertSubscription tests
-│   └── unit.test.js                       # 655 lines: callback_data byte-budget + source-level invariants
 ├── ecosystem.config.js   # pm2: name tgv-monitor, fork, NODE_OPTIONS ipv4first
 ├── package.json          # commonjs; main monitor.js; sole dep axios ^1.20.0
 ├── package-lock.json
@@ -76,7 +76,7 @@ Dependency direction (acyclic): `config`/`util`/`payload` → none; `input-class
 | Persistence | `loadSubscriptions` / `saveSubscriptions` | src/store.js; synchronous fs, single state file |
 | Bot command registration | `setupBotCommands` | src/telegram.js |
 | Telegram transport | `callTgApi` / `notifyUser` | src/telegram.js; raw API, HTML parse_mode |
-| Tests | `test/`, `oracles/` | `npm test` (node:test, 97 tests); `npm run test:oracles` (Vitest oracles); both offline, axios stubbed |
+| Tests | `test/`, `oracles/` | `npm test` (node:test, 98 tests); `npm run test:oracles` (Vitest oracles); both offline, axios stubbed |
 | Process / ops | `ecosystem.config.js` | pm2 app name and script must match the live process |
 ## CODE MAP
 Split across `src/`; `monitor.js` is a thin pm2 entry shim. It re-exports only `escapeHtml parseCallback runProbeCycle startTelegramPolling getSubscriptions setSubscriptions`, so `probeRunning`, `lastUpdateId`, `safeDecode`, `loadSubscriptions`, `saveSubscriptions`, `sessionCache`, `cacheSession`, `upsertSubscription`, `classifyInput`, `sendHelp`, `sendSubscriptionList` and `setupBotCommands` are reachable only through their own module.
@@ -141,7 +141,7 @@ Split across `src/`; `monitor.js` is a thin pm2 entry shim. It re-exports only `
 node monitor.js              # run the bot in foreground (long-running)
 npm start                    # same as node monitor.js
 npm install                  # restore deps (axios only)
-npm test                     # node --test; test/ offline, axios stubbed, 97 tests
+npm test                     # node --test; test/ offline, axios stubbed, 98 tests
 npm run test:oracles         # Vitest oracles in oracles/ (offline); gap check: npx oracle-gaps --package . --source src/probe.js --config vitest.config.mts
 npm run smoke:live           # read-only check of the real TGV API contract (no credentials, no Telegram); also runs daily in .github/workflows/live-smoke.yml
 pm2 startOrRestart ecosystem.config.js   # (re)start under pm2

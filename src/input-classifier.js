@@ -3,11 +3,11 @@ const { safeDecode } = require('./payload');
 
 function classifyInput(text, defaultCinemaId = 'VIV') {
   const afterMention = text.trim().replace(/^@\w+\s*/i, '');
-  // A command word counts only as a whole word: "Addams Family" is a title, not "add" + "ams Family".
-  const isExplicitUuidCmd = /^\/?uuid(?=\s|$)/i.test(afterMention);
+  // A command word counts only as a whole word (optionally /cmd@bot): "Addams Family" is a title, not "add" + "ams Family".
+  const isExplicitUuidCmd = /^\/?uuid(?:@\w+)?(?=\s|$)/i.test(afterMention);
 
   let input = afterMention
-    .replace(/^\/?(uuid|add)(?=\s|$)\s*/i, '')
+    .replace(/^\/?(uuid|add)(?:@\w+)?(?=\s|$)\s*/i, '')
     .trim();
 
   if (!input) return { kind: 'empty', input };
@@ -32,7 +32,7 @@ function classifyInput(text, defaultCinemaId = 'VIV') {
   }
 
   // Movie detail link: /movies/details/{itemkey} or /movies/{itemkey}
-  const movieMatch = input.match(/\/movies\/(?:details\/)?([^\/?#]+)/);
+  const movieMatch = input.match(/\/movies\/(?:details\/)?([^\/?#]+)/i);
   if (movieMatch) return { kind: 'movie-link', input, itemKey: movieMatch[1] };
 
   const uuidMatch = input.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);

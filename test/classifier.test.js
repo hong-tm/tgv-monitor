@@ -181,3 +181,12 @@ test('a title starting with "add" or "uuid" is searched as typed, not cut after 
   assert.deepEqual(classifyInput('add 162656'), { kind: 'session', input: '162656' });
   assert.equal(classifyInput('@tgvbot /uuid https://www.tgv.com.my/select-seats/x/2026-12-11/VIV/157699').isExplicitUuidCmd, true);
 });
+
+test('a /cmd@bot address keeps the uuid command explicit, and a mixed-case details segment still yields the item key', () => {
+  const r = classifyInput('/uuid@tgvbot https://www.tgv.com.my/select-seats/spider-man/2026-12-11/VIV/157699');
+  assert.equal(r.kind, 'seat-link');
+  assert.equal(r.isExplicitUuidCmd, true);
+  assert.equal(classifyInput('/add@tgvbot 162656').kind, 'session');
+  assert.equal(classifyInput('https://www.tgv.com.my/movies/DETAILS/spider-man').itemKey, 'spider-man');
+  assert.equal(classifyInput('https://www.tgv.com.my/movies/details/spider-man').itemKey, 'spider-man');
+});

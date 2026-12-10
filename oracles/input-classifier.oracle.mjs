@@ -23,7 +23,7 @@ const bodyArb = fc.oneof(
   fc.record({
     kind: fc.constant('movie-link'),
     host: fc.constantFrom('https://www.tgv.com.my', 'tgv.com.my/en'),
-    details: fc.boolean(),
+    details: fc.constantFrom('', 'details/', 'DETAILS/', 'Details/'),
     keyParts: fc.array(fc.constantFrom('avatar', 'fire', 'and', 'ash', '2', 'zootopia'), { minLength: 1, maxLength: 3 }),
     tail: fc.constantFrom('', '/', '?utm=1', '#top', '/showtimes'),
   }),
@@ -32,7 +32,7 @@ const bodyArb = fc.oneof(
 const historyArb = fc.record({
   pad: fc.constantFrom('', ' ', '  \n'),
   mention: fc.constantFrom('', '@tgvbot '),
-  command: fc.constantFrom('', 'uuid ', '/uuid ', 'add ', '/add ', 'UUID  ', '/Add '),
+  command: fc.constantFrom('', 'uuid ', '/uuid ', 'add ', '/add ', 'UUID  ', '/Add ', '/uuid@tgvbot ', '/add@tgv_bot '),
   body: bodyArb,
 })
 
@@ -41,7 +41,7 @@ function bodyText(body) {
   if (body.kind === 'search') return [body.first, ...body.rest].join(' ')
   if (body.kind === 'alias') return body.parts.join('-')
   if (body.kind === 'uuid') return `movie ${body.uuid}`
-  if (body.kind === 'movie-link') return `${body.host}/movies/${body.details ? 'details/' : ''}${body.keyParts.join('-')}${body.tail}`
+  if (body.kind === 'movie-link') return `${body.host}/movies/${body.details}${body.keyParts.join('-')}${body.tail}`
   return ''
 }
 const render = (h) => `${h.pad}${h.mention}${h.command}${bodyText(h.body)}${h.pad}`
@@ -67,7 +67,7 @@ oracleProperty({
   id: 'input-classifier/routing',
   law: {
     statement:
-      'Surrounding whitespace, a leading @mention, and a leading uuid/add command word (with or without a slash, followed by a space) are removed; the rest reaches classification unchanged, so a title such as "Addams Family" is searched as typed. Nothing left is empty; a /movies/ link yields its item key; a UUID yields that UUID; a 5 to 8 digit number is a session; a hyphenated lowercase word list is an alias; anything else is a search. Classification never throws.',
+      'Surrounding whitespace, a leading @mention, and a leading uuid/add command word (with or without a slash, optionally addressed as /cmd@bot, followed by a space) are removed; the rest reaches classification unchanged, so a title such as "Addams Family" is searched as typed. Nothing left is empty; a /movies/ link (any case of the details segment) yields its item key; a UUID yields that UUID; a 5 to 8 digit number is a session; a hyphenated lowercase word list is an alias; anything else is a search. Classification never throws.',
     authority:
       'AGENTS.md Smart text router (classifyInput routes text to one intent) and README smart input; Decision by hong-tm, 2026-12-10 (chat: "你自己安排", "全部都修复把")',
     limits: 'Covers the input, intent, uuid and movie item key, not the seat-link fields (seat-link-fields).',
@@ -94,7 +94,7 @@ oracleProperty({
         enters: ['movie-link'],
         build: (g) => ({
           ...g,
-          body: { kind: 'movie-link', host: 'https://www.tgv.com.my', details: true, keyParts: ['avatar', 'fire'], tail: '?utm=1' },
+          body: { kind: 'movie-link', host: 'https://www.tgv.com.my', details: 'DETAILS/', keyParts: ['avatar', 'fire'], tail: '?utm=1' },
         }),
       },
     ],
@@ -140,7 +140,7 @@ oracleProperty({
 // Seat links as shared from the TGV site or apps.
 const seatArb = fc.record({
   pad: fc.constantFrom('', ' '),
-  command: fc.constantFrom('', '/uuid ', 'uuid ', '@tgvbot /uuid ', 'add '),
+  command: fc.constantFrom('', '/uuid ', 'uuid ', '@tgvbot /uuid ', '/uuid@tgvbot ', 'add '),
   host: fc.constantFrom('https://www.tgv.com.my', 'tgv.com.my', 'https://tgv.com.my/en'),
   keyParts: fc.array(fc.constantFrom('spider', 'man', 'brand', 'new', 'day', 'avatar', '2', 'x9'), { minLength: 1, maxLength: 4 }),
   encoded: fc.boolean(),
