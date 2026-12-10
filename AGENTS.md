@@ -19,7 +19,7 @@ Bot token and chat id are NOT in the repo. `src/config.js` resolves them in this
 3. project-local `.env` (gitignored; template in `.env.example`)
 
 Precedence caveat: the two files merge as `{ ...LOCAL_ENV_FILE, ...CRED_FILE }` (src/config.js), so the out-of-repo file wins over a local `.env`.
-Live deployment (since 2026-09-25): the project-local `.env` is the active credential source; the former out-of-repo file was moved to `/root/.config/tgv-monitor/env.bak` (backup only, not read at runtime).
+Live deployment (since 2026-09-25): the project-local `.env` is the active credential source; no file exists at the out-of-repo path (the old `env.bak` backup was deleted on 2026-12-11).
 
 `assertCredentials()` runs at the top of `main()` (src/app.js) so a missing credential fails loudly at startup instead of surfacing later as a Telegram 404. To rotate: edit the file, then `pm2 startOrRestart ecosystem.config.js`.
 
