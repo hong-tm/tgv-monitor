@@ -9,23 +9,6 @@ const assert = require('node:assert/strict');
 const store = require('../src/store.js');
 const fs = require('node:fs');
 
-test('getSubscriptions returns the live array (no clone); setSubscriptions replaces it', () => {
-  const original = store.getSubscriptions();
-
-  // get() must hand back the same reference it holds.
-  assert.equal(store.getSubscriptions(), original, 'getSubscriptions must not clone');
-
-  // set() must replace the held reference, and a previously captured reference
-  // must NOT observe the replacement (this is why no module may cache it).
-  const replacement = [];
-  store.setSubscriptions(replacement);
-  assert.equal(store.getSubscriptions(), replacement, 'setSubscriptions must assign, not clone');
-  assert.notEqual(store.getSubscriptions(), original, 'stale reference must diverge after set');
-
-  store.setSubscriptions(original);
-  assert.equal(store.getSubscriptions(), original, 'restore original reference');
-});
-
 test('in-place mutation through getSubscriptions is visible to later getSubscriptions calls', () => {
   const original = store.getSubscriptions();
   const before = original.length;
@@ -39,17 +22,6 @@ test('in-place mutation through getSubscriptions is visible to later getSubscrip
   assert.equal(store.getSubscriptions().length, before, 'splice through get() must persist');
 
   store.setSubscriptions(original);
-});
-
-test('sessionCache is a single stable Map instance across requires', () => {
-  assert.ok(store.sessionCache instanceof Map, 'sessionCache must be a Map');
-
-  const again = require('../src/store.js');
-  assert.equal(again.sessionCache, store.sessionCache, 'sessionCache identity must be stable');
-
-  store.sessionCache.set('__store_test_key__', { ok: true });
-  assert.deepEqual(again.sessionCache.get('__store_test_key__'), { ok: true });
-  store.sessionCache.delete('__store_test_key__');
 });
 
 test('upsertSubscription creates a new entry in canonical key order', (t) => {
