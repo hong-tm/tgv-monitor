@@ -31,6 +31,9 @@ const TG_BOT_TOKEN = process.env.TG_BOT_TOKEN || fileCreds.TG_BOT_TOKEN || '';
 const TG_CHAT_ID = process.env.TG_CHAT_ID || fileCreds.TG_CHAT_ID || '';
 
 const CHECK_INTERVAL_MS = 60 * 1000;
+// Bounded concurrency ceiling for outbound TGV boxoffice requests (~matches
+// the ~17-movie cinema catalogue burst the app already sends).
+const TGV_CONCURRENCY = 20;
 const DATA_FILE = path.join(__dirname, '..', 'subscriptions.json');
 
 const COMMON_HEADERS = {
@@ -62,6 +65,7 @@ module.exports = {
   TG_BOT_TOKEN,
   TG_CHAT_ID,
   CHECK_INTERVAL_MS,
+  TGV_CONCURRENCY,
   DATA_FILE,
   COMMON_HEADERS,
   DEFAULT_AREA_CATEGORY,

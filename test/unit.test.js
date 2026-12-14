@@ -713,3 +713,131 @@ test('the sold-out marker string lives in exactly one place', () => {
     .filter((f) => fs.readFileSync(path.join(SRC_DIR, f), 'utf8').includes("Today's Promotion Limit Reached"));
   assert.deepEqual(hits, ['tgv-api.js']);
 });
+
+// --- concurrency, connection reuse & caching ------------------------------------
+
+test('fetchTickets pins IPv4 and reuses connections via a keep-alive httpsAgent', async (t) => {
+  const captured = [];
+  t.mock.method(axios, 'post', async (url, data, cfg) => {
+    captured.push(cfg);
+    return { data: { success: true, results: { tickets: [] } } };
+  });
+
+  await fetchTickets('VIV', '157699');
+
+  assert.equal(captured.length, 1);
+  assert.equal(captured[0].httpsAgent.options.family, 4, 'must pin IPv4 on hosts without IPv6');
+  assert.equal(captured[0].httpsAgent.options.keepAlive, true, 'must keep sockets alive for reuse');
+});
+
+test('runProbeCycle probes subscriptions concurrently within TGV_CONCURRENCY and coalesces duplicate sessions', async (t) => {
+  t.mock.method(fs, 'writeFileSync', () => {});
+  t.mock.method(fs, 'renameSync', () => {});
+  t.mock.method(console, 'error', () => {});
+
+  const { TGV_CONCURRENCY } = require('../src/config.js');
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let calls = 0;
+  t.mock.method(axios, 'post', async (url) => {
+    if (url.includes('api.telegram.org')) return { data: { ok: true, result: {} } };
+    calls++;
+    inFlight++;
+    if (inFlight > maxInFlight) maxInFlight = inFlight;
+    await new Promise((r) => setTimeout(r, 25));
+    inFlight--;
+    return { data: { success: true, results: { tickets: [] } } };
+  });
+
+  const subs = Array.from({ length: TGV_CONCURRENCY + 4 }, (_, i) => ({
+    sessionId: String(910000 + i),
+    cinemaId: 'VIV',
+    movieTitle: `M${i}`,
+    showTime: '20:00',
+    areaCategory: '0000000009,0000000027,0000000005',
+    targetCodes: ['5785'],
+    targetDetails: {},
+    alerted: false,
+    alertedCodes: [],
+    failCount: 0
+  }));
+  // Add a duplicate (cinemaId, sessionId, areaCategory) entry to verify per-cycle coalescing.
+  subs.push({ ...subs[0], targetCodes: ['5759'], alertedCodes: [] });
+  monitor.setSubscriptions(subs);
+  t.after(() => monitor.setSubscriptions([]));
+
+  await monitor.runProbeCycle();
+
+  assert.equal(calls, TGV_CONCURRENCY + 4, 'duplicate session fetches must coalesce within one cycle');
+  assert.ok(maxInFlight > 1, `expected concurrent probes, got maxInFlight=${maxInFlight}`);
+  assert.ok(maxInFlight <= TGV_CONCURRENCY, `concurrency ${maxInFlight} must stay <= ${TGV_CONCURRENCY}`);
+});
+
+test('sendRealtimeDashboard fetches concurrently while preserving subscription order', async (t) => {
+  const { sendRealtimeDashboard } = require('../src/views.js');
+  const sent = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  t.mock.method(axios, 'post', async (url, data) => {
+    if (url.includes('api.telegram.org')) {
+      sent.push(data.text);
+      return { data: { ok: true, result: { message_id: 1 } } };
+    }
+    inFlight++;
+    if (inFlight > maxInFlight) maxInFlight = inFlight;
+    // Earlier subscriptions resolve slower than later ones to verify output ordering.
+    const delay = data.sessionid === '920001' ? 40 : data.sessionid === '920002' ? 20 : 5;
+    await new Promise((r) => setTimeout(r, delay));
+    inFlight--;
+    return { data: { success: true, results: { tickets: [] } } };
+  });
+
+  monitor.setSubscriptions([
+    { sessionId: '920001', cinemaId: 'VIV', movieTitle: 'First', showTime: '18:00', areaCategory: '0000000009', targetCodes: ['5785'], targetDetails: {}, alerted: false, failCount: 0 },
+    { sessionId: '920002', cinemaId: 'VIV', movieTitle: 'Second', showTime: '19:00', areaCategory: '0000000009', targetCodes: ['5785'], targetDetails: {}, alerted: false, failCount: 0 },
+    { sessionId: '920003', cinemaId: 'VIV', movieTitle: 'Third', showTime: '20:00', areaCategory: '0000000009', targetCodes: ['5785'], targetDetails: {}, alerted: false, failCount: 0 }
+  ]);
+  t.after(() => monitor.setSubscriptions([]));
+
+  await sendRealtimeDashboard();
+
+  assert.equal(maxInFlight, 3, 'all 3 dashboard fetches should run concurrently');
+  const text = sent.join('\n');
+  assert.ok(text.indexOf('First') < text.indexOf('Second') && text.indexOf('Second') < text.indexOf('Third'), 'dashboard must preserve subscription order');
+});
+
+test('catalogue lookup reuses parsed sessions for fetchMovieSessions without a redundant request', async (t) => {
+  const { fetchMovieSessions } = require('../src/tgv-api.js');
+  movieMetaCache.clear();
+  let calls = 0;
+  t.mock.method(axios, 'post', async (url, payload) => {
+    calls++;
+    if (url.endsWith('moviesession_getcinemamovies')) return { data: { results: { movieidlist: ['m1'] } } };
+    if (url.endsWith('moviesession_get')) {
+      return {
+        data: {
+          results: {
+            movies: [{ recid: 'm1', name: 'Cached Movie', itemkey: 'cached-movie' }],
+            businessday: {
+              cinemas: [{ movies: [{ experiences: [{ sessions: [{ sessionid: 123456, screenname: 'H1', showtimemy: `${payload.businessdate}T20:00:00` }] }] }] }]
+            }
+          }
+        }
+      };
+    }
+    return { data: {} };
+  });
+
+  const found = await fetchMovieByItemKey('cached-movie', 'VIV');
+  assert.deepEqual(found, { movieId: 'm1', name: 'Cached Movie' });
+  const callsAfterLookup = calls;
+
+  const sessions = await fetchMovieSessions('m1', 'VIV');
+  assert.equal(calls, callsAfterLookup, 'fetchMovieSessions must reuse sessions from the catalogue response');
+  assert.equal(sessions.sessions.length, 1);
+  assert.equal(sessions.sessions[0].sessionId, '123456');
+
+  // A repeat lookup within TTL should also hit the cache with zero requests.
+  await fetchMovieByItemKey('cached-movie', 'VIV');
+  assert.equal(calls, callsAfterLookup, 'repeat lookup within TTL must not re-fetch cinema movie ids or metadata');
+});

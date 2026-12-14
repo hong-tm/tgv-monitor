@@ -1,7 +1,8 @@
 const { notifyUser } = require('./telegram');
 const { fetchTickets, isPromoSoldOut } = require('./tgv-api');
 const { getSubscriptions, persistSubscriptions, hasPendingSave } = require('./store');
-const { escapeHtml } = require('./util');
+const { escapeHtml, runWithConcurrency } = require('./util');
+const { TGV_CONCURRENCY } = require('./config');
 
 let probeRunning = false;
 async function runProbeCycle() {
@@ -16,13 +17,23 @@ async function runProbeCycle() {
 
     // Iterate a copy: /del replaces the live array mid-cycle, and indexing the
     // new array with old positions would skip one sub and probe another twice.
-    for (const sub of getSubscriptions().slice().reverse()) {
-      if (!getSubscriptions().includes(sub)) continue;
+    const snapshot = getSubscriptions().slice().reverse();
+    // Coalesce identical (cinema, session, areaCategory) fetches within the same cycle.
+    const inflightTickets = new Map();
+
+    const probeSub = async (sub) => {
+      if (!getSubscriptions().includes(sub)) return;
 
       try {
-        const tickets = await fetchTickets(sub.cinemaId, sub.sessionId, sub.areaCategory);
+        const key = `${sub.cinemaId}|${sub.sessionId}|${sub.areaCategory}`;
+        let req = inflightTickets.get(key);
+        if (!req) {
+          req = fetchTickets(sub.cinemaId, sub.sessionId, sub.areaCategory);
+          inflightTickets.set(key, req);
+        }
+        const tickets = await req;
         // /del can replace the array while the fetch is in flight; skip entries that are gone
-        if (!getSubscriptions().includes(sub)) continue;
+        if (!getSubscriptions().includes(sub)) return;
         sub.failCount = 0;
 
         // An empty list falls through: nothing is on sale, so delivered codes re-arm.
@@ -62,22 +73,22 @@ async function runProbeCycle() {
         const fresh = availableCodes.filter(c => !sub.alertedCodes.includes(c));
 
         if (fresh.length > 0) {
-            const alertMsg = `🎉 <b>TGV 放票通知！</b>\n\n` +
-                             `电影: <b>《${escapeHtml(sub.movieTitle || '电影')}》</b>\n` +
-                             `时间: <code>${escapeHtml(sub.showTime || '')}</code>\n` +
-                             `影院: <b>${escapeHtml(sub.cinemaId)}</b> | 场次: <code>${escapeHtml(sub.sessionId)}</code>\n\n` +
-                             matchedDescriptions.join('\n') + `\n\n` +
-                             `⏰ 触发时间: <code>${escapeHtml(now)}</code>\n` +
-                             `👉 立即前往 TGV 结账！`;
-            const sent = await notifyUser(alertMsg, {
-              inline_keyboard: [[{ text: '🔍 查看当前票况', callback_data: 'refresh_dashboard' }]]
-            });
-            // Mark delivered only on success; a failed send (502/429/timeout) retries next cycle
-            if (sent && sent.ok) {
-              sub.alertedCodes.push(...fresh);
-              sub.alerted = true;
-              dirty = true;
-            }
+          const alertMsg = `🎉 <b>TGV 放票通知！</b>\n\n` +
+                           `电影: <b>《${escapeHtml(sub.movieTitle || '电影')}》</b>\n` +
+                           `时间: <code>${escapeHtml(sub.showTime || '')}</code>\n` +
+                           `影院: <b>${escapeHtml(sub.cinemaId)}</b> | 场次: <code>${escapeHtml(sub.sessionId)}</code>\n\n` +
+                           matchedDescriptions.join('\n') + `\n\n` +
+                           `⏰ 触发时间: <code>${escapeHtml(now)}</code>\n` +
+                           `👉 立即前往 TGV 结账！`;
+          const sent = await notifyUser(alertMsg, {
+            inline_keyboard: [[{ text: '🔍 查看当前票况', callback_data: 'refresh_dashboard' }]]
+          });
+          // Mark delivered only on success; a failed send (502/429/timeout) retries next cycle
+          if (sent && sent.ok) {
+            sub.alertedCodes.push(...fresh);
+            sub.alerted = true;
+            dirty = true;
+          }
         } else if (availableCodes.length === 0 && sub.alerted) {
           // Nothing on sale any more: reset the /list badge.
           sub.alerted = false;
@@ -87,13 +98,13 @@ async function runProbeCycle() {
       } catch (err) {
         // Same guard as the success path: a sub deleted while the fetch was in
         // flight must not earn strikes or a removal notice.
-        if (!getSubscriptions().includes(sub)) continue;
+        if (!getSubscriptions().includes(sub)) return;
         // Network, timeout and HTTP failures pause the strike count: a TGV or
         // host outage must not remove subscriptions. Only TGV's explicit
         // dead-session answer counts.
         if (!err || !err.tgvRejected) {
           console.error(`[Probe] 探测暂停计数 (${sub.cinemaId}/${sub.sessionId}) failCount=${sub.failCount || 0}: ${err && err.message}`);
-          continue;
+          return;
         }
         sub.failCount = (sub.failCount || 0) + 1;
         console.error(`[Probe] 探测失败 (${sub.cinemaId}/${sub.sessionId}) failCount=${sub.failCount}: ${err.message}`);
@@ -110,6 +121,11 @@ async function runProbeCycle() {
           }
         }
       }
+    };
+
+    // Preserve synchronous completion on an empty list (no extra await microtask).
+    if (snapshot.length > 0) {
+      await runWithConcurrency(snapshot, TGV_CONCURRENCY, probeSub);
     }
 
     // Also retries a save that failed earlier (here or in a handler): without

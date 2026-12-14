@@ -7,6 +7,21 @@ function escapeHtml(value) {
     .replace(/>/g, '&gt;');
 }
 
+// Run an async worker over `items` with at most `limit` in flight at once.
+async function runWithConcurrency(items, limit, worker) {
+  if (items.length === 0) return;
+  let cursor = 0;
+  const workerCount = Math.min(Math.max(1, limit), items.length);
+  const runners = Array.from({ length: workerCount }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      await worker(items[idx], idx);
+    }
+  });
+  await Promise.all(runners);
+}
+
 module.exports = {
-  escapeHtml
+  escapeHtml,
+  runWithConcurrency
 };

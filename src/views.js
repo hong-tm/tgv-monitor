@@ -1,8 +1,8 @@
 const { notifyUser, callTgApi } = require('./telegram');
 const { fetchMovieSessions, fetchTickets, getTodayBusinessDate, isPromoSoldOut } = require('./tgv-api');
 const { sessionCache, cacheSession, getSubscriptions } = require('./store');
-const { escapeHtml } = require('./util');
-const { TG_CHAT_ID } = require('./config');
+const { escapeHtml, runWithConcurrency } = require('./util');
+const { TG_CHAT_ID, TGV_CONCURRENCY } = require('./config');
 
 // Telegram rejects any message over 4096 chars and callTgApi swallows the 400,
 // so a long dashboard or /list used to send nothing at all. Split on block
@@ -108,7 +108,8 @@ async function showTicketSelection(cinemaId, sessionId, movieName, showTime) {
 }
 
 async function sendRealtimeDashboard(messageIdToEdit = null) {
-  if (getSubscriptions().length === 0) {
+  const subs = getSubscriptions().slice();
+  if (subs.length === 0) {
     const emptyMsg = 'ℹ️ 当前无监控任务。';
     if (messageIdToEdit) {
       return await callTgApi('editMessageText', { chat_id: TG_CHAT_ID, message_id: messageIdToEdit, text: emptyMsg });
@@ -117,13 +118,20 @@ async function sendRealtimeDashboard(messageIdToEdit = null) {
   }
 
   const now = new Date().toLocaleTimeString('zh-CN', { timeZone: 'Asia/Kuala_Lumpur' });
-  const blocks = [`📊 <b>TGV 实时票况看板</b>\n更新时间: <code>${escapeHtml(now)}</code>\n───────────────────\n`];
+  const subBlocks = new Array(subs.length);
+  const inflightTickets = new Map();
 
-  for (const s of getSubscriptions()) {
+  await runWithConcurrency(subs, TGV_CONCURRENCY, async (s, i) => {
     let block = `🎬 <b>《${escapeHtml(s.movieTitle || '未知电影')}》</b> (${escapeHtml(s.showTime || '')})\n` +
             `📍 影院: ${escapeHtml(s.cinemaId)} | 场次: <code>${escapeHtml(s.sessionId)}</code>\n`;
     try {
-      const tickets = await fetchTickets(s.cinemaId, s.sessionId, s.areaCategory);
+      const key = `${s.cinemaId}|${s.sessionId}|${s.areaCategory}`;
+      let req = inflightTickets.get(key);
+      if (!req) {
+        req = fetchTickets(s.cinemaId, s.sessionId, s.areaCategory);
+        inflightTickets.set(key, req);
+      }
+      const tickets = await req;
       for (const code of s.targetCodes) {
         const t = tickets.find(item => String(item.ticketTypeCode) === code);
         if (!t) {
@@ -141,8 +149,13 @@ async function sendRealtimeDashboard(messageIdToEdit = null) {
       block += `  • <i>请求失败: ${escapeHtml(e.message)}</i>\n`;
     }
     block += `───────────────────\n`;
-    blocks.push(block);
-  }
+    subBlocks[i] = block;
+  });
+
+  const blocks = [
+    `📊 <b>TGV 实时票况看板</b>\n更新时间: <code>${escapeHtml(now)}</code>\n───────────────────\n`,
+    ...subBlocks
+  ];
 
   const markup = {
     inline_keyboard: [[

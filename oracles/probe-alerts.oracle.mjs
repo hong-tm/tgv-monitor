@@ -284,14 +284,24 @@ function model(history) {
     }
     const runOnce = () => {
       let dirty = false
-      // The model follows production's order, last subscription first, to
-      // place the mid-cycle /del; no law promises an order.
+      // The model follows production's concurrent dispatch: all present subs
+      // launch their fetches in reverse order (so /del on fetch skips later
+      // launches), then settled responses are handled (resolved TGV answers
+      // before rejected transport errors, matching stub microtask order and
+      // real-world fast-response vs 8s-timeout ordering). No law promises order.
       const order = subs.map((_, i) => i).filter((i) => subs[i].present).reverse()
+      const launched = []
       for (const i of order) {
         const sub = subs[i]
         if (!sub.present) continue
         fetches[sub.id] = (fetches[sub.id] || 0) + 1
         delDuring('fetch', sub)
+        launched.push(i)
+      }
+      const isOutage = (i) => OUTAGES.includes(cycle.subs[i].outcome)
+      const settled = [...launched.filter((i) => !isOutage(i)), ...launched.filter(isOutage)]
+      for (const i of settled) {
+        const sub = subs[i]
         const entry = cycle.subs[i]
         if (!sub.present) {
           if (entry.outcome === 'dead' && sub.strikes >= 14) reached.add('del-in-flight-dead')
