@@ -30,19 +30,24 @@ const SOLD_OUT_TEXT = "RM10 ticket with Maybank Mastercard debit card\nToday's P
 
 function makeTempCert() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tgv-bench-'));
-  const keyPath = path.join(dir, 'key.pem');
-  const certPath = path.join(dir, 'cert.pem');
-  execFileSync('openssl', [
-    'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-    '-keyout', keyPath, '-out', certPath,
-    '-days', '1', '-subj', '/CN=127.0.0.1'
-  ], { stdio: 'ignore' });
-  return {
-    dir,
-    key: fs.readFileSync(keyPath),
-    cert: fs.readFileSync(certPath),
-    dataFile: path.join(dir, 'subscriptions.json')
-  };
+  try {
+    const keyPath = path.join(dir, 'key.pem');
+    const certPath = path.join(dir, 'cert.pem');
+    execFileSync('openssl', [
+      'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+      '-keyout', keyPath, '-out', certPath,
+      '-days', '1', '-subj', '/CN=127.0.0.1'
+    ], { stdio: 'ignore' });
+    return {
+      dir,
+      key: fs.readFileSync(keyPath),
+      cert: fs.readFileSync(certPath),
+      dataFile: path.join(dir, 'subscriptions.json')
+    };
+  } catch (err) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    throw err;
+  }
 }
 
 // Recorded-shape TGV ticket list (~12 ticket types, ~3KB JSON per response).
@@ -149,7 +154,13 @@ async function main() {
   const origConsoleError = console.error;
   console.error = () => {};
 
-  const stats = {
+  const origPost = axios.post.bind(axios);
+  let tgvServer = null;
+  let tgServer = null;
+  let results;
+
+  try {
+    const stats = {
     tgvRequests: 0,
     tgRequests: 0,
     tgvConnections: 0,
@@ -178,7 +189,7 @@ async function main() {
   const ADVANCE_SET = new Set(CATALOGUE_IDS.slice(13));
   const ADVANCE_DATE = '2026-12-25';
 
-  const tgvServer = https.createServer({ key: tmp.key, cert: tmp.cert }, async (req, res) => {
+  tgvServer = https.createServer({ key: tmp.key, cert: tmp.cert }, async (req, res) => {
     const body = await readJsonBody(req);
     stats.tgvRequests++;
     stats.tgvInFlight++;
@@ -238,7 +249,7 @@ async function main() {
   tgvServer.keepAliveTimeout = 60000;
   tgvServer.on('secureConnection', () => { stats.tgvConnections++; });
 
-  const tgServer = https.createServer({ key: tmp.key, cert: tmp.cert }, async (req, res) => {
+  tgServer = https.createServer({ key: tmp.key, cert: tmp.cert }, async (req, res) => {
     const body = await readJsonBody(req);
     stats.tgRequests++;
     setTimeout(() => {
@@ -261,12 +272,14 @@ async function main() {
   const tgBase = `https://127.0.0.1:${tgServer.address().port}`;
 
   // Rewrite host only; keep real axios transport, headers, timeout, and httpsAgent.
-  const origPost = axios.post.bind(axios);
   axios.post = (url, data, config) => {
-    const rewritten = url
-      .replace('https://api.tgv.com.my', tgvBase)
-      .replace('https://api.telegram.org', tgBase);
-    return origPost(rewritten, data, config);
+    if (url.startsWith('https://api.tgv.com.my')) {
+      return origPost(url.replace('https://api.tgv.com.my', tgvBase), data, config);
+    }
+    if (url.startsWith('https://api.telegram.org')) {
+      return origPost(url.replace('https://api.telegram.org', tgBase), data, config);
+    }
+    throw new Error(`Unexpected outbound URL in offline benchmark: ${url}`);
   };
 
   const store = require('../src/store');
@@ -274,7 +287,7 @@ async function main() {
   const { sendRealtimeDashboard } = require('../src/views');
   const { fetchMovieByItemKey, fetchMovieSessions, movieMetaCache } = require('../src/tgv-api');
 
-  const results = {};
+  results = {};
 
   // --- Scenario 1: Full monitoring round (runProbeCycle) ---
   {
@@ -386,17 +399,22 @@ async function main() {
     };
   }
 
-  console.error = origConsoleError;
-  fs.writeFileSync = origWrite;
-  fs.renameSync = origRename;
+  } finally {
+    axios.post = origPost;
+    console.error = origConsoleError;
+    fs.writeFileSync = origWrite;
+    fs.renameSync = origRename;
 
-  tgvServer.closeAllConnections();
-  tgServer.closeAllConnections();
-  await Promise.all([
-    new Promise((r) => tgvServer.close(r)),
-    new Promise((r) => tgServer.close(r))
-  ]);
-  fs.rmSync(tmp.dir, { recursive: true, force: true });
+    const closers = [];
+    for (const srv of [tgvServer, tgServer]) {
+      if (srv && srv.listening) {
+        srv.closeAllConnections();
+        closers.push(new Promise((r) => srv.close(r)));
+      }
+    }
+    await Promise.all(closers);
+    fs.rmSync(tmp.dir, { recursive: true, force: true });
+  }
 
   console.log(JSON.stringify({
     config: { subs: SUB_COUNT, tgvLatencyMs: TGV_LATENCY_MS, tgLatencyMs: TG_LATENCY_MS, tailLatencyMs: TAIL_LATENCY_MS, runs: RUNS },

@@ -2,7 +2,7 @@ const { notifyUser } = require('./telegram');
 const { fetchTickets, isPromoSoldOut } = require('./tgv-api');
 const { getSubscriptions, persistSubscriptions, hasPendingSave } = require('./store');
 const { escapeHtml, runWithConcurrency } = require('./util');
-const { TGV_CONCURRENCY } = require('./config');
+const { DEFAULT_AREA_CATEGORY, TGV_CONCURRENCY } = require('./config');
 
 let probeRunning = false;
 async function runProbeCycle() {
@@ -20,15 +20,28 @@ async function runProbeCycle() {
     const snapshot = getSubscriptions().slice().reverse();
     // Coalesce identical (cinema, session, areaCategory) fetches within the same cycle.
     const inflightTickets = new Map();
+    // Serialize Telegram sends within a cycle so simultaneous promo drops do not
+    // burst into per-chat HTTP 429s while TGV ticket fetches still run in parallel.
+    let notifyTail = null;
+    const enqueueNotify = (fn) => {
+      const next = notifyTail ? notifyTail.then(fn, fn) : fn();
+      const tail = next.then(() => {}, () => {});
+      notifyTail = tail;
+      tail.then(() => {
+        if (notifyTail === tail) notifyTail = null;
+      });
+      return next;
+    };
 
     const probeSub = async (sub) => {
       if (!getSubscriptions().includes(sub)) return;
 
       try {
-        const key = `${sub.cinemaId}|${sub.sessionId}|${sub.areaCategory}`;
+        const areaCategory = sub.areaCategory || DEFAULT_AREA_CATEGORY;
+        const key = `${sub.cinemaId}|${sub.sessionId}|${areaCategory}`;
         let req = inflightTickets.get(key);
         if (!req) {
-          req = fetchTickets(sub.cinemaId, sub.sessionId, sub.areaCategory);
+          req = fetchTickets(sub.cinemaId, sub.sessionId, areaCategory);
           inflightTickets.set(key, req);
         }
         const tickets = await req;
@@ -80,9 +93,9 @@ async function runProbeCycle() {
                            matchedDescriptions.join('\n') + `\n\n` +
                            `⏰ 触发时间: <code>${escapeHtml(now)}</code>\n` +
                            `👉 立即前往 TGV 结账！`;
-          const sent = await notifyUser(alertMsg, {
+          const sent = await enqueueNotify(() => notifyUser(alertMsg, {
             inline_keyboard: [[{ text: '🔍 查看当前票况', callback_data: 'refresh_dashboard' }]]
-          });
+          }));
           // Mark delivered only on success; a failed send (502/429/timeout) retries next cycle
           if (sent && sent.ok) {
             sub.alertedCodes.push(...fresh);
@@ -109,7 +122,7 @@ async function runProbeCycle() {
         sub.failCount = (sub.failCount || 0) + 1;
         console.error(`[Probe] 探测失败 (${sub.cinemaId}/${sub.sessionId}) failCount=${sub.failCount}: ${err.message}`);
         if (sub.failCount >= 15) {
-          const removed = await notifyUser(`⚠️ <b>场次自动失效提醒</b>\n电影《${escapeHtml(sub.movieTitle || sub.sessionId)}》场次已下线，已自动移出监控。`);
+          const removed = await enqueueNotify(() => notifyUser(`⚠️ <b>场次自动失效提醒</b>\n电影《${escapeHtml(sub.movieTitle || sub.sessionId)}》场次已下线，已自动移出监控。`));
           // Remove only once the notice landed; a failed send retries next cycle.
           // Recompute the index after the await: /del can shift the array mid-notice.
           if (removed && removed.ok) {

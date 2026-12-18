@@ -2,7 +2,7 @@ const { notifyUser, callTgApi } = require('./telegram');
 const { fetchMovieSessions, fetchTickets, getTodayBusinessDate, isPromoSoldOut } = require('./tgv-api');
 const { sessionCache, cacheSession, getSubscriptions } = require('./store');
 const { escapeHtml, runWithConcurrency } = require('./util');
-const { TG_CHAT_ID, TGV_CONCURRENCY } = require('./config');
+const { TG_CHAT_ID, DEFAULT_AREA_CATEGORY, TGV_CONCURRENCY } = require('./config');
 
 // Telegram rejects any message over 4096 chars and callTgApi swallows the 400,
 // so a long dashboard or /list used to send nothing at all. Split on block
@@ -125,10 +125,11 @@ async function sendRealtimeDashboard(messageIdToEdit = null) {
     let block = `🎬 <b>《${escapeHtml(s.movieTitle || '未知电影')}》</b> (${escapeHtml(s.showTime || '')})\n` +
             `📍 影院: ${escapeHtml(s.cinemaId)} | 场次: <code>${escapeHtml(s.sessionId)}</code>\n`;
     try {
-      const key = `${s.cinemaId}|${s.sessionId}|${s.areaCategory}`;
+      const areaCategory = s.areaCategory || DEFAULT_AREA_CATEGORY;
+      const key = `${s.cinemaId}|${s.sessionId}|${areaCategory}`;
       let req = inflightTickets.get(key);
       if (!req) {
-        req = fetchTickets(s.cinemaId, s.sessionId, s.areaCategory);
+        req = fetchTickets(s.cinemaId, s.sessionId, areaCategory);
         inflightTickets.set(key, req);
       }
       const tickets = await req;

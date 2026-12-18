@@ -5,10 +5,12 @@ const { COMMON_HEADERS, DEFAULT_AREA_CATEGORY, TGV_CONCURRENCY } = require('./co
 const { runWithConcurrency } = require('./util');
 
 // Reuse TLS connections across concurrent TGV requests and pin IPv4 (no IPv6 route on host).
+// Evict idle sockets at 45s (under typical 60s edge/LB timeouts; TGV omits Keep-Alive: timeout).
 const TGV_HTTPS_AGENT = new https.Agent({
   family: 4,
   keepAlive: true,
   keepAliveMsecs: 30000,
+  timeout: 45000,
   maxSockets: TGV_CONCURRENCY
 });
 
@@ -35,12 +37,16 @@ const movieMetaCache = new Map(); // keyed by `ids_*`, `nearest_*`, `sessions_*`
 
 function cacheGet(key) {
   const hit = movieMetaCache.get(key);
-  if (hit && hit.expires > Date.now()) return hit;
+  if (!hit) return null;
+  if (hit.expires > Date.now()) return hit;
+  movieMetaCache.delete(key);
   return null;
 }
 
 function cacheSet(key, value, ttlMs = META_TTL_MS) {
-  if (movieMetaCache.size >= MAX_META_CACHE && !movieMetaCache.has(key)) {
+  if (movieMetaCache.has(key)) {
+    movieMetaCache.delete(key);
+  } else if (movieMetaCache.size >= MAX_META_CACHE) {
     const oldest = movieMetaCache.keys().next().value;
     if (oldest !== undefined) movieMetaCache.delete(oldest);
   }
@@ -78,8 +84,8 @@ function parseSessionsPayload(data, businessDate) {
 
 // Empty catches are silent failover: a failing endpoint degrades the lookup to
 // "no match", same as the pre-split single-file behaviour.
-async function fetchMovieIds(cinemaId) {
-  const key = `ids_${cinemaId}`;
+async function fetchMovieIds(cinemaId, today = getTodayBusinessDate()) {
+  const key = `ids_${cinemaId}_${today}`;
   const hit = cacheGet(key);
   if (hit) return hit.value;
   try {
@@ -107,13 +113,17 @@ async function fetchMovieMeta(movieId, cinemaId, date) {
       { cinemaid: cinemaId, businessdate: date, movieid: movieId },
       { headers: COMMON_HEADERS, timeout: 8000, httpsAgent: TGV_HTTPS_AGENT }
     );
+    if (res.data?.success === false) return null;
     const movie = res.data?.results?.movies?.[0];
     const meta = movie?.recid ? { movieId: movie.recid, name: movie.name, itemkey: movie.itemkey } : null;
     cacheSet(key, meta);
     // Keep the parsed sessions from the same response briefly so an immediate
     // showSessionsByMovieId handoff avoids a duplicate moviesession_get round trip.
     if (meta && res.data?.results?.businessday) {
-      cacheSet(`sessions_${movieId}_${cinemaId}_${date}`, parseSessionsPayload(res.data, date), SESSION_TTL_MS);
+      const parsed = parseSessionsPayload(res.data, date);
+      if (parsed.sessions.length > 0) {
+        cacheSet(`sessions_${meta.movieId}_${cinemaId}_${date}`, parsed, SESSION_TTL_MS);
+      }
     }
     return meta;
   } catch (e) {
@@ -145,8 +155,8 @@ async function fetchNearestDate(movieId, cinemaId, today) {
 async function fetchMovieByItemKey(itemKey, cinemaId = 'VIV') {
   const cleanKey = itemKey.trim().toLowerCase();
   if (!cleanKey) return null;
-  const ids = await fetchMovieIds(cinemaId);
   const today = getTodayBusinessDate();
+  const ids = await fetchMovieIds(cinemaId, today);
   const metas = new Array(ids.length);
   await runWithConcurrency(ids, TGV_CONCURRENCY, async (id, i) => {
     metas[i] = await fetchMovieMeta(id, cinemaId, today);
@@ -202,7 +212,9 @@ async function fetchMovieSessions(movieId, cinemaId = 'VIV', date = null) {
   try {
     const res = await axios.post(url, payload, { headers: COMMON_HEADERS, timeout: 8000, httpsAgent: TGV_HTTPS_AGENT });
     const parsed = parseSessionsPayload(res.data, businessDate);
-    cacheSet(cacheKey, parsed, SESSION_TTL_MS);
+    if (res.data?.success !== false && parsed.sessions.length > 0) {
+      cacheSet(cacheKey, parsed, SESSION_TTL_MS);
+    }
     return parsed;
   } catch (e) {
     return null;

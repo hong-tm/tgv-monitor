@@ -841,3 +841,171 @@ test('catalogue lookup reuses parsed sessions for fetchMovieSessions without a r
   await fetchMovieByItemKey('cached-movie', 'VIV');
   assert.equal(calls, callsAfterLookup, 'repeat lookup within TTL must not re-fetch cinema movie ids or metadata');
 });
+
+test('fetchMovieSessions does not cache empty or success:false responses', async (t) => {
+  const { fetchMovieSessions } = require('../src/tgv-api.js');
+  movieMetaCache.clear();
+  let calls = 0;
+  t.mock.method(axios, 'post', async (url, payload) => {
+    calls++;
+    if (calls === 1) return { data: { success: false, results: {} } };
+    if (calls === 2) return { data: { success: true, results: { movies: [{ recid: 'm2', name: 'New Release' }], businessday: { cinemas: [] } } } };
+    return {
+      data: {
+        success: true,
+        results: {
+          movies: [{ recid: 'm2', name: 'New Release' }],
+          businessday: {
+            cinemas: [{ movies: [{ experiences: [{ sessions: [{ sessionid: 555001, screenname: 'H2', showtimemy: `${payload.businessdate}T21:00:00` }] }] }] }]
+          }
+        }
+      }
+    };
+  });
+
+  const r1 = await fetchMovieSessions('m2', 'VIV', '2026-12-20');
+  assert.equal(r1.sessions.length, 0);
+  const r2 = await fetchMovieSessions('m2', 'VIV', '2026-12-20');
+  assert.equal(r2.sessions.length, 0);
+  const r3 = await fetchMovieSessions('m2', 'VIV', '2026-12-20');
+  assert.equal(r3.sessions.length, 1);
+  assert.equal(calls, 3, 'empty/rejected responses must never be cached');
+
+  const r4 = await fetchMovieSessions('m2', 'VIV', '2026-12-20');
+  assert.equal(r4.sessions.length, 1);
+  assert.equal(calls, 3, 'non-empty session response should be cached');
+});
+
+test('runProbeCycle serializes Telegram alert delivery while keeping TGV fetches concurrent', async (t) => {
+  t.mock.method(fs, 'writeFileSync', () => {});
+  t.mock.method(fs, 'renameSync', () => {});
+  t.mock.method(console, 'error', () => {});
+
+  let tgvInFlight = 0;
+  let tgvMaxInFlight = 0;
+  let tgInFlight = 0;
+  let tgMaxInFlight = 0;
+  let tgCalls = 0;
+
+  t.mock.method(axios, 'post', async (url) => {
+    if (url.includes('api.telegram.org')) {
+      tgCalls++;
+      tgInFlight++;
+      if (tgInFlight > tgMaxInFlight) tgMaxInFlight = tgInFlight;
+      await new Promise((r) => setTimeout(r, 20));
+      tgInFlight--;
+      return { data: { ok: true, result: { message_id: tgCalls } } };
+    }
+    tgvInFlight++;
+    if (tgvInFlight > tgvMaxInFlight) tgvMaxInFlight = tgvInFlight;
+    await new Promise((r) => setTimeout(r, 15));
+    tgvInFlight--;
+    return {
+      data: {
+        success: true,
+        results: {
+          tickets: [{
+            ticketTypeCode: '5785',
+            description: 'Maybank Promo',
+            longDescription: 'Available now',
+            priceInCents: 1000,
+            quantityAvailablePerOrder: 20
+          }]
+        }
+      }
+    };
+  });
+
+  const subs = ['930001', '930002', '930003'].map((sessionId) => ({
+    sessionId,
+    cinemaId: 'VIV',
+    movieTitle: `Movie ${sessionId}`,
+    showTime: '20:00',
+    areaCategory: '0000000009,0000000027,0000000005',
+    targetCodes: ['5785'],
+    targetDetails: {},
+    alerted: false,
+    alertedCodes: [],
+    failCount: 0
+  }));
+  monitor.setSubscriptions(subs);
+  t.after(() => monitor.setSubscriptions([]));
+
+  await monitor.runProbeCycle();
+
+  assert.equal(tgvMaxInFlight, 3, 'TGV ticket fetches must run concurrently');
+  assert.equal(tgCalls, 3, 'all 3 alerts must be delivered');
+  assert.equal(tgMaxInFlight, 1, 'Telegram sends within a probe cycle must serialize to avoid 429 bursts');
+  assert.ok(subs.every((s) => s.alerted && s.alertedCodes.includes('5785')));
+});
+
+test('runProbeCycle handles coalesced tgvRejected and outage failures across sharing subs and mid-fetch /del', async (t) => {
+  t.mock.method(fs, 'writeFileSync', () => {});
+  t.mock.method(fs, 'renameSync', () => {});
+  t.mock.method(console, 'error', () => {});
+
+  // 1) Coalesced tgvRejected across two sharing subs (one omits areaCategory, one sets default),
+  //    plus a third sharing sub removed via /del while the fetch is in flight.
+  let tgvCalls = 0;
+  let releaseReject;
+  const rejectGate = new Promise((r) => { releaseReject = r; });
+  t.mock.method(axios, 'post', async (url) => {
+    if (url.includes('api.telegram.org')) return { data: { ok: true, result: {} } };
+    tgvCalls++;
+    await rejectGate;
+    return { data: { success: false, error: { code: 'EX-V', message: 'Expired' }, results: false } };
+  });
+
+  const subA = { sessionId: '940001', cinemaId: 'VIV', movieTitle: 'A', showTime: '20:00', areaCategory: '0000000009,0000000027,0000000005', targetCodes: ['5785'], targetDetails: {}, alerted: false, alertedCodes: [], failCount: 14 };
+  const subB = { sessionId: '940001', cinemaId: 'VIV', movieTitle: 'B', showTime: '20:00', targetCodes: ['5759'], targetDetails: {}, alerted: false, alertedCodes: [], failCount: 14 };
+  const subDeleted = { sessionId: '940001', cinemaId: 'VIV', movieTitle: 'Gone', showTime: '20:00', areaCategory: '0000000009,0000000027,0000000005', targetCodes: ['6336'], targetDetails: {}, alerted: false, alertedCodes: [], failCount: 14 };
+  monitor.setSubscriptions([subA, subB, subDeleted]);
+  t.after(() => monitor.setSubscriptions([]));
+
+  const cycle1 = monitor.runProbeCycle();
+  await new Promise((r) => setTimeout(r, 10));
+  // Simulate /del removing subDeleted mid-fetch
+  monitor.setSubscriptions([subA, subB]);
+  releaseReject();
+  await cycle1;
+
+  assert.equal(tgvCalls, 1, 'identical session with implicit vs default areaCategory must coalesce');
+  assert.equal(subA.failCount, 15);
+  assert.equal(subB.failCount, 15);
+  assert.equal(subDeleted.failCount, 14, 'sub deleted mid-fetch must not earn strikes');
+  assert.equal(monitor.getSubscriptions().length, 0, 'both remaining subs hitting 15 strikes must splice cleanly');
+
+  // 2) Coalesced network outage pauses strike count for both sharing subs.
+  let outageCalls = 0;
+  t.mock.method(axios, 'post', async () => {
+    outageCalls++;
+    throw new Error('ECONNRESET');
+  });
+  const subC = { sessionId: '940002', cinemaId: 'VIV', movieTitle: 'C', showTime: '21:00', areaCategory: '0000000009,0000000027,0000000005', targetCodes: ['5785'], targetDetails: {}, alerted: false, alertedCodes: [], failCount: 5 };
+  const subD = { sessionId: '940002', cinemaId: 'VIV', movieTitle: 'D', showTime: '21:00', areaCategory: '0000000009,0000000027,0000000005', targetCodes: ['5759'], targetDetails: {}, alerted: false, alertedCodes: [], failCount: 3 };
+  monitor.setSubscriptions([subC, subD]);
+
+  await monitor.runProbeCycle();
+
+  assert.equal(outageCalls, 1, 'sharing subs must coalesce on network errors too');
+  assert.equal(subC.failCount, 5, 'network outage must pause failCount');
+  assert.equal(subD.failCount, 3, 'network outage must pause failCount');
+});
+
+test('runWithConcurrency normalizes invalid limits and stops claiming items after worker error', async () => {
+  const { runWithConcurrency } = require('../src/util.js');
+  const seen = [];
+  await runWithConcurrency([1, 2, 3], NaN, async (x) => { seen.push(x); });
+  assert.deepEqual(seen, [1, 2, 3]);
+
+  const started = [];
+  await assert.rejects(
+    runWithConcurrency([1, 2, 3, 4, 5], 2, async (x) => {
+      started.push(x);
+      if (x === 1) throw new Error('boom');
+      await new Promise((r) => setTimeout(r, 20));
+    }),
+    /boom/
+  );
+  assert.ok(started.length <= 2, `aborted pool must not claim new items after error, started=${started}`);
+});
