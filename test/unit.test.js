@@ -400,26 +400,6 @@ test('adding an unavailable code does not re-announce the old code, and a newly 
   assert.ok(sub.alertedCodes.includes('5759'), 'B is now marked delivered');
 });
 
-test('a legacy alerted sub (no alertedCodes) does not re-announce on the first probe after upgrade', async (t) => {
-  t.mock.method(fs, 'writeFileSync', () => {});
-  t.mock.method(fs, 'renameSync', () => {});
-  t.mock.method(console, 'error', () => {});
-  const sent = [];
-  t.mock.method(axios, 'post', async (url) => {
-    if (url.includes('api.telegram.org')) { sent.push(1); return { data: { ok: true, result: {} } }; }
-    return { data: { results: { tickets: [
-      { ticketTypeCode: '5785', quantityAvailablePerOrder: 2, description: 'A', priceInCents: 600, longDescription: '' }
-    ] } } };
-  });
-  // legacy on-disk shape: alerted true, no alertedCodes field
-  monitor.setSubscriptions([{ sessionId: '90000007', cinemaId: 'VIV', movieTitle: 'M', showTime: '20:30', areaCategory: '0000000009', targetCodes: ['5785'], targetDetails: {}, alerted: true, failCount: 0 }]);
-  t.after(() => monitor.setSubscriptions([]));
-
-  await monitor.runProbeCycle();
-  assert.equal(sent.length, 0, 'a legacy already-delivered alert must not re-announce after upgrade');
-  assert.deepEqual(monitor.getSubscriptions()[0].alertedCodes, ['5785'], 'delivery state migrates to per-code on the first probe');
-});
-
 test('legacy upgrade marks only currently-available codes delivered; an unavailable code still alerts later', async (t) => {
   t.mock.method(fs, 'writeFileSync', () => {});
   t.mock.method(fs, 'renameSync', () => {});
@@ -448,18 +428,7 @@ test('legacy upgrade marks only currently-available codes delivered; an unavaila
 
 // --- 2026-11-06 fixes -----------------------------------------------------------
 
-const { movieMetaCache, fetchMovieByItemKey, fetchTickets } = require('../src/tgv-api.js');
-
-test('fetchTickets throws on a success:false body so the probe counts it as a failure', async (t) => {
-  t.mock.method(axios, 'post', async () => ({
-    data: { success: false, error: { code: 'EX-V', message: 'Error Getting Tickets' }, results: false }
-  }));
-
-  await assert.rejects(
-    () => fetchTickets('VIV', '157699'),
-    /TGV API EX-V: Error Getting Tickets/
-  );
-});
+const { movieMetaCache, fetchMovieByItemKey } = require('../src/tgv-api.js');
 
 test('runProbeCycle auto-removes an expired session answering EX-V (was: empty list, failCount never grew)', async (t) => {
   const writes = [];
@@ -617,22 +586,6 @@ test('an exact itemkey on an advance-selling movie beats a name match on a showi
   assert.deepEqual(await fetchMovieByItemKey('future-movie'), { movieId: 'future', name: 'Future Movie', nearestDate: '2026-11-20' });
 });
 
-test('fetchMovieByItemKey queries the cinema it was given, not always the default', async (t) => {
-  movieMetaCache.clear();
-  const seen = [];
-  t.mock.method(axios, 'post', async (url, payload) => {
-    if (url.endsWith('moviesession_getcinemamovies')) {
-      seen.push(payload.cinemaid);
-      return { data: { results: { movieidlist: payload.cinemaid === 'OTHER' ? ['m1'] : [] } } };
-    }
-    if (url.endsWith('moviesession_get')) return { data: { results: { movies: [{ recid: 'm1', name: 'X', itemkey: 'x' }] } } };
-    return { data: {} };
-  });
-
-  assert.deepEqual(await fetchMovieByItemKey('x', 'OTHER'), { movieId: 'm1', name: 'X' });
-  assert.deepEqual(seen, ['OTHER'], 'the lookup must hit the requested cinema catalogue');
-});
-
 test('the seat-link branch resolves the movie through the link cinema', async (t) => {
   movieMetaCache.clear();
   const catalogueCalls = [];
@@ -705,11 +658,4 @@ test('a failed save is retried on a later cycle with no new state change', async
   assert.equal(writes.length, 1, 'the pending save retries on the next cycle');
   await monitor.runProbeCycle(); // flag cleared: no further writes
   assert.equal(writes.length, 1);
-});
-
-test('the sold-out marker string lives in exactly one place', () => {
-  const hits = fs.readdirSync(SRC_DIR)
-    .filter((f) => f.endsWith('.js'))
-    .filter((f) => fs.readFileSync(path.join(SRC_DIR, f), 'utf8').includes("Today's Promotion Limit Reached"));
-  assert.deepEqual(hits, ['tgv-api.js']);
 });

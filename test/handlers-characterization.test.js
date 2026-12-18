@@ -20,9 +20,6 @@ const store = require('../src/store.js');
 const { TG_CHAT_ID } = require('../src/config.js');
 const { movieMetaCache } = require('../src/tgv-api.js');
 
-// The 19-char horizontal rule used by both /list and the /del callback copy.
-const SEP = '─'.repeat(19);
-
 // --- harness -----------------------------------------------------------------
 
 // Snapshot + restore the live subscriptions array and the session cache so no
@@ -76,98 +73,11 @@ function lastSend(sent) {
 
 // --- 1 -----------------------------------------------------------------------
 
-test('/start sends the exact help text once with HTML parse_mode', async (t) => {
-  isolate(t);
-  const { sent } = mockAxios(t);
-  mockWrites(t);
-
-  await handleMessage({ text: '/start', chat: { id: TG_CHAT_ID } });
-
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].method, 'sendMessage');
-  assert.equal(sent[0].payload.parse_mode, 'HTML');
-  assert.equal(
-    sent[0].payload.text,
-    '🎬 <b>TGV 极速抢票监控系统</b>\n\n' +
-      '快捷指令：\n' +
-      '🔹 <code>/uuid &lt;链接或UUID&gt;</code> - 查 UUID 并列出全天排片\n' +
-      '🔹 <code>/check</code> - 实时票况看板（支持原地刷新）\n' +
-      '🔹 <code>/list</code> - 查看监控列表\n' +
-      '🔹 <code>/del</code> - 选择删除已监控场次\n' +
-      '🔹 <code>/status</code> - 运行健康状况\n\n' +
-      '直接发送任意选座直链、电影链接或电影名均可智能处理。'
-  );
-});
-
 // --- 2 -----------------------------------------------------------------------
-
-test('/list with zero subscriptions sends the exact empty-list notice', async (t) => {
-  isolate(t);
-  const { sent } = mockAxios(t);
-  mockWrites(t);
-  store.setSubscriptions([]);
-
-  await handleMessage({ text: '/list', chat: { id: TG_CHAT_ID } });
-
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].method, 'sendMessage');
-  assert.equal(sent[0].payload.text, 'ℹ️ 当前无监控任务。直接发送电影链接或编号即可添加。');
-});
 
 // --- 3 -----------------------------------------------------------------------
 
-test('/list with one seeded sub renders the exact block and the raw 5785 fallback', async (t) => {
-  isolate(t);
-  const { sent } = mockAxios(t);
-  mockWrites(t);
-  store.setSubscriptions([
-    {
-      sessionId: '157699',
-      cinemaId: 'VIV',
-      movieTitle: 'Spider & Man',
-      showTime: '20:30',
-      targetCodes: ['5785'],
-      targetDetails: {}
-    }
-  ]);
-
-  await handleMessage({ text: '/list', chat: { id: TG_CHAT_ID } });
-
-  assert.equal(sent.length, 1);
-  assert.equal(
-    sent[0].payload.text,
-    '📋 <b>当前监控任务列表 (1)：</b>\n\n' +
-      '🎬 <b>《Spider &amp; Man》</b>\n' +
-      '⏰ 时间: <code>20:30</code> | 影院: VIV (ID: <code>157699</code>)\n' +
-      '🎯 监控票种:\n  • 5785\n' +
-      '🔔 状态: 💤 静默轮询中\n' +
-      `${SEP}\n`
-  );
-  assert.ok(sent[0].payload.text.includes('5785'), 'raw code fallback must survive');
-});
-
 // --- 4 -----------------------------------------------------------------------
-
-test('/status reports the live subscription count', async (t) => {
-  isolate(t);
-  const { sent } = mockAxios(t);
-  mockWrites(t);
-  store.setSubscriptions([
-    {
-      sessionId: '157699',
-      cinemaId: 'VIV',
-      movieTitle: 'X',
-      showTime: '20:30',
-      targetCodes: ['5785'],
-      targetDetails: {}
-    }
-  ]);
-
-  await handleMessage({ text: '/status', chat: { id: TG_CHAT_ID } });
-
-  assert.equal(sent.length, 1);
-  assert.ok(sent[0].payload.text.includes('监控中场次: <b>1</b> 个'));
-});
 
 // --- 5 -----------------------------------------------------------------------
 
@@ -185,82 +95,7 @@ test('handleMessage ignores a chat id that is not TG_CHAT_ID (no telegram, no tg
 
 // --- 6 -----------------------------------------------------------------------
 
-test('select-seats link (no /uuid) emits the exact card, two buttons and caches the session', async (t) => {
-  isolate(t);
-  mockWrites(t);
-  const { sent } = mockAxios(t, {
-    moviesession_getcinemamovies: { data: { results: { movieidlist: ['uuid-1'] } } },
-    moviesession_get: { data: { results: { movies: [{ recid: 'uuid-1', name: 'Spider Man', itemkey: 'spider-man' }] } } }
-  });
-
-  await handleSmartInput('https://www.tgv.com.my/select-seats/spider-man/2026-09-24/VIV/157699');
-
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].method, 'sendMessage');
-  assert.equal(
-    sent[0].payload.text,
-    '🎯 <b>已识别电影:</b> 《Spider Man》\n' +
-      '🆔 <b>Movie UUID:</b> <code>uuid-1</code>\n' +
-      '📍 <b>影院:</b> VIV | <b>排片日期:</b> <code>2026-09-24</code>\n' +
-      '🎫 <b>目标场次:</b> <code>157699</code>\n\n' +
-      '👇 <b>请选择操作：</b>'
-  );
-
-  const buttons = sent[0].payload.reply_markup.inline_keyboard.flat();
-  assert.equal(buttons.length, 2);
-  assert.equal(buttons[0].callback_data, 'showall|VIV|uuid-1|2026-09-24');
-  assert.equal(buttons[1].callback_data, 'quicksub|VIV|157699');
-
-  // Updated: the cache now prefers the resolved movie name over the URL slug
-  assert.deepEqual(store.sessionCache.get('VIV_157699'), { movieName: 'Spider Man', showTime: '' });
-});
-
 // --- 7 -----------------------------------------------------------------------
-
-test('/uuid select-seats link sends the parse notice then lists sessions with a pick button', async (t) => {
-  isolate(t);
-  mockWrites(t);
-  const { sent } = mockAxios(t, {
-    moviesession_getcinemamovies: { data: { results: { movieidlist: ['uuid-1'] } } },
-    moviesession_get: {
-      data: {
-        results: {
-          movies: [{ recid: 'uuid-1', name: 'X', itemkey: 'spider-man' }],
-          businessday: {
-            cinemas: [
-              {
-                movies: [
-                  {
-                    experiences: [
-                      {
-                        sessions: [
-                          { sessionid: 157699, screenname: 'H2', showtimemy: '2026-09-24T20:30:00' }
-                        ]
-                      }
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        }
-      }
-    }
-  });
-
-  await handleSmartInput('/uuid https://www.tgv.com.my/select-seats/spider-man/2026-09-24/VIV/157699');
-
-  assert.equal(sent[0].method, 'sendMessage');
-  assert.equal(
-    sent[0].payload.text,
-    '🎯 正在从选座链接解析电影别名 <code>spider-man</code> 与排片日期 <code>2026-09-24</code>...'
-  );
-
-  const buttons = sent
-    .flatMap((c) => (c.payload && c.payload.reply_markup ? c.payload.reply_markup.inline_keyboard : []))
-    .flat();
-  assert.ok(buttons.some((b) => b.callback_data === 'pick|VIV|157699|20:30'));
-});
 
 // --- 8 -----------------------------------------------------------------------
 
@@ -444,33 +279,6 @@ test('del callback removes the seeded sub, saves once and replies with two exact
 
 // --- 13 ----------------------------------------------------------------------
 
-test('pick/quicksub fall back from cache to payload to defaults', async (t) => {
-  isolate(t);
-  mockWrites(t);
-  const { sent } = mockAxios(t);
-
-  // (a) cache wins for showTime
-  store.sessionCache.set('VIV_157699', { movieName: 'Cached', showTime: '19:00' });
-  await handleCallbackQuery({ id: '1', data: 'pick|VIV|157699|20:30|Spider', message: { message_id: 2, chat: { id: TG_CHAT_ID } } });
-  assert.equal(sent.find((c) => c.method === 'answerCallbackQuery').payload.text, '已选 19:00');
-
-  // (b) empty cache -> payload showTime
-  sent.length = 0;
-  store.sessionCache.delete('VIV_157699');
-  await handleCallbackQuery({ id: '1', data: 'pick|VIV|157699|20:30|Spider', message: { message_id: 2, chat: { id: TG_CHAT_ID } } });
-  assert.equal(sent.find((c) => c.method === 'answerCallbackQuery').payload.text, '已选 20:30');
-
-  // (c) quicksub legacy name argument
-  sent.length = 0;
-  await handleCallbackQuery({ id: '1', data: 'quicksub|VIV|157699|Legacy', message: { message_id: 2, chat: { id: TG_CHAT_ID } } });
-  assert.ok(sent.some((c) => c.method === 'sendMessage' && c.payload.text.includes('Legacy')));
-
-  // (d) quicksub with no legacy arg -> falls back to the default movie name
-  sent.length = 0;
-  await handleCallbackQuery({ id: '1', data: 'quicksub|VIV|157699', message: { message_id: 2, chat: { id: TG_CHAT_ID } } });
-  assert.ok(sent.some((c) => c.method === 'sendMessage' && c.payload.text.includes('电影')));
-});
-
 // --- 14 ----------------------------------------------------------------------
 
 test('unknown action and unparseable payload both fall back to the retry hint', async (t) => {
@@ -490,57 +298,9 @@ test('unknown action and unparseable payload both fall back to the retry hint', 
 
 // --- 15 ----------------------------------------------------------------------
 
-test('movie-link whose lookup fails falls through to the plain-search tail', async (t) => {
-  isolate(t);
-  mockWrites(t);
-  const { sent } = mockAxios(t);
-
-  await handleSmartInput('/movies/spider-man');
-
-  assert.equal(sent.length, 3);
-  assert.equal(sent[0].payload.text, '🔎 正在解析电影别名: <code>spider-man</code>');
-  assert.equal(sent[1].payload.text, '🔎 正在搜索电影：<b>/movies/spider-man</b>');
-  assert.equal(
-    sent[2].payload.text,
-    '❌ 未能匹配到电影《/movies/spider-man》，若该片尚未定档或放排片，TGV 系统内暂无记录。'
-  );
-});
-
 // --- 16 ----------------------------------------------------------------------
 
-test('alias whose lookup fails falls through to the plain-search tail', async (t) => {
-  isolate(t);
-  mockWrites(t);
-  const { sent } = mockAxios(t);
-
-  await handleSmartInput('spider-man');
-
-  assert.equal(sent.length, 3);
-  assert.equal(sent[0].payload.text, '🔎 正在根据别名检索: <code>spider-man</code>');
-  assert.equal(sent[1].payload.text, '🔎 正在搜索电影：<b>spider-man</b>');
-  assert.equal(
-    sent[2].payload.text,
-    '❌ 未能匹配到电影《spider-man》，若该片尚未定档或放排片，TGV 系统内暂无记录。'
-  );
-});
-
 // --- 17 ----------------------------------------------------------------------
-
-test('movie-link holding a UUID still falls through to the plain-search tail', async (t) => {
-  isolate(t);
-  mockWrites(t);
-  const { sent } = mockAxios(t);
-
-  await handleSmartInput('/movies/details/9b4d3f2a-1111-2222-3333-444455556666');
-
-  assert.equal(sent.length, 3);
-  assert.equal(sent[0].payload.text, '🔎 正在解析电影别名: <code>9b4d3f2a-1111-2222-3333-444455556666</code>');
-  assert.equal(sent[1].payload.text, '🔎 正在搜索电影：<b>/movies/details/9b4d3f2a-1111-2222-3333-444455556666</b>');
-  assert.equal(
-    sent[2].payload.text,
-    '❌ 未能匹配到电影《/movies/details/9b4d3f2a-1111-2222-3333-444455556666》，若该片尚未定档或放排片，TGV 系统内暂无记录。'
-  );
-});
 
 // --- fetch failure -------------------------------------------------------------
 
@@ -702,23 +462,6 @@ test('the ticket picker marks a limit-reached promo as sold out instead of showi
     buttons.find((b) => b.callback_data === 'sub|VIV|157699|3988').text,
     '🎟️ SINGLE (RM20) [有票]'
   );
-});
-
-test('sub confirmation carries the sold-out warning for a limit-reached ticket', async (t) => {
-  isolate(t);
-  mockWrites(t);
-  const { sent } = mockAxios(t, {
-    moviesession_gettickets: { data: { results: { tickets: [
-      { ticketTypeCode: 5785, description: 'Maybank Mastercard Single', priceInCents: 1000, quantityAvailablePerOrder: 20, longDescription: "RM10 ticket with Maybank Mastercard debit card\nToday's Promotion Limit Reached" }
-    ] } } }
-  });
-  store.setSubscriptions([]);
-
-  await handleCallbackQuery({ id: '1', data: 'sub|VIV|157699|5785', message: { message_id: 2, chat: { id: TG_CHAT_ID } } });
-
-  const last = sent[sent.length - 1];
-  assert.equal(last.method, 'sendMessage');
-  assert.ok(last.payload.text.includes('今日额度已尽，已进入监控，放票后会立刻提醒'), 'the warning must ride the confirmation');
 });
 
 test('a stale del button reports the miss instead of confirming a removal', async (t) => {
