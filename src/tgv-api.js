@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const https = require('https');
 const axios = require('axios');
 const { COMMON_HEADERS, DEFAULT_AREA_CATEGORY } = require('./config');
+const { formatKlDate } = require('./util');
 
 // Reuse IPv4 TLS sockets across the 60s probe interval (Node's globalAgent drops idle sockets at 5s)
 // and cap burst fan-out to 6 concurrent connections.
@@ -18,7 +19,7 @@ function generateUserSessionId() {
 }
 
 function getTodayBusinessDate() {
-  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' });
+  return formatKlDate();
 }
 
 const API_BASE = 'https://api.tgv.com.my/api/boxoffice/v1';

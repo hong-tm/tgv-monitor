@@ -1137,3 +1137,62 @@ test('fetchMovieByItemKey bounds concurrent fan-out to 6 in-flight requests', as
   assert.deepEqual(res, { movieId: 'm-17', name: 'Movie m-17', nearestDate: '2026-12-30' });
   assert.ok(maxInFlight >= 2 && maxInFlight <= 6, `expected bounded fan-out in [2, 6], saw ${maxInFlight}`);
 });
+
+// --- hot-path KL date/time formatters & escapeHtml ------------------------------
+
+const { formatKlDate, formatKlTime } = require('../src/util.js');
+
+test('formatKlDate matches toLocaleDateString(en-CA, KL) across midnight and year boundaries', () => {
+  const edges = [
+    new Date('2026-12-31T15:59:59Z'), // 2026-12-31 23:59:59 MYT
+    new Date('2026-12-31T16:00:00Z'), // 2027-01-01 00:00:00 MYT
+    new Date('2026-01-01T00:00:00Z'),
+    new Date('2026-06-15T15:59:59Z'),
+    new Date('2026-06-15T16:00:00Z')
+  ];
+  for (let h = 0; h < 24; h++) {
+    edges.push(new Date(Date.UTC(2026, 11, 25, h, 30, 0)));
+  }
+  for (const d of edges) {
+    assert.equal(
+      formatKlDate(d),
+      d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }),
+      d.toISOString()
+    );
+  }
+  assert.equal(formatKlDate(new Date('2026-12-31T15:59:59Z')), '2026-12-31');
+  assert.equal(formatKlDate(new Date('2026-12-31T16:00:00Z')), '2027-01-01');
+  assert.match(formatKlDate(), /^\d{4}-\d{2}-\d{2}$/);
+});
+
+test('formatKlTime matches toLocaleTimeString(zh-CN, KL) across all 24 hours including midnight edges', () => {
+  for (let h = 0; h < 24; h++) {
+    for (const [m, s] of [[0, 0], [5, 6], [8, 7], [59, 59]]) {
+      const d = new Date(Date.UTC(2026, 11, 25, (h - 8 + 24) % 24, m, s));
+      assert.equal(
+        formatKlTime(d),
+        d.toLocaleTimeString('zh-CN', { timeZone: 'Asia/Kuala_Lumpur' }),
+        `KL ${h}:${m}:${s}`
+      );
+    }
+  }
+  assert.equal(formatKlTime(new Date('2026-12-25T16:00:00Z')), '00:00:00');
+  assert.equal(formatKlTime(new Date('2026-12-25T20:05:06Z')), '04:05:06');
+  assert.equal(formatKlTime(new Date('2026-12-25T15:59:59Z')), '23:59:59');
+  assert.match(formatKlTime(), /^\d{2}:\d{2}:\d{2}$/);
+});
+
+test('escapeHtml handles nullish, primitives, clean strings, HTML entities, and Chinese/emoji text', () => {
+  const { escapeHtml } = monitor;
+  assert.equal(escapeHtml(null), '');
+  assert.equal(escapeHtml(undefined), '');
+  assert.equal(escapeHtml(''), '');
+  assert.equal(escapeHtml(0), '0');
+  assert.equal(escapeHtml(false), 'false');
+  assert.equal(escapeHtml(42), '42');
+  assert.equal(escapeHtml('Standard Adult Deluxe Hall 1'), 'Standard Adult Deluxe Hall 1');
+  assert.equal(escapeHtml('🎬 电影 《哪吒》 20:30'), '🎬 电影 《哪吒》 20:30');
+  assert.equal(escapeHtml(`O'Brien "quoted"`), `O'Brien "quoted"`);
+  assert.equal(escapeHtml('&amp; <b>a & c > d</b>'), '&amp;amp; &lt;b&gt;a &amp; c &gt; d&lt;/b&gt;');
+  assert.equal(escapeHtml('🎬 <b>A & B</b> > C'), '🎬 &lt;b&gt;A &amp; B&lt;/b&gt; &gt; C');
+});

@@ -1,7 +1,7 @@
 const { notifyUser, callTgApi } = require('./telegram');
 const { fetchMovieSessions, fetchTickets, getTodayBusinessDate, isPromoSoldOut } = require('./tgv-api');
 const { sessionCache, cacheSession, getSubscriptions } = require('./store');
-const { escapeHtml } = require('./util');
+const { escapeHtml, formatKlTime } = require('./util');
 const { TG_CHAT_ID } = require('./config');
 
 // Telegram rejects any message over 4096 chars and callTgApi swallows the 400,
@@ -118,7 +118,7 @@ async function sendRealtimeDashboard(messageIdToEdit = null) {
     return await notifyUser(emptyMsg);
   }
 
-  const now = new Date().toLocaleTimeString('zh-CN', { timeZone: 'Asia/Kuala_Lumpur' });
+  const now = formatKlTime();
   const blocks = new Array(subs.length + 1);
   blocks[0] = `📊 <b>TGV 实时票况看板</b>\n更新时间: <code>${escapeHtml(now)}</code>\n───────────────────\n`;
 
