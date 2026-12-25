@@ -1196,3 +1196,324 @@ test('escapeHtml handles nullish, primitives, clean strings, HTML entities, and 
   assert.equal(escapeHtml('&amp; <b>a & c > d</b>'), '&amp;amp; &lt;b&gt;a &amp; c &gt; d&lt;/b&gt;');
   assert.equal(escapeHtml('🎬 <b>A & B</b> > C'), '🎬 &lt;b&gt;A &amp; B&lt;/b&gt; &gt; C');
 });
+
+// --- two-phase bounded concurrency in runProbeCycle -----------------------------
+
+test('runProbeCycle bounds concurrent ticket fetches to 6 across 18 subscriptions', async (t) => {
+  t.mock.method(fs, 'writeFileSync', () => {});
+  t.mock.method(fs, 'renameSync', () => {});
+  t.mock.method(console, 'error', () => {});
+
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let totalCalls = 0;
+  t.mock.method(axios, 'post', async (url) => {
+    if (url.includes('api.telegram.org')) return { data: { ok: true, result: {} } };
+    totalCalls++;
+    inFlight++;
+    if (inFlight > maxInFlight) maxInFlight = inFlight;
+    await new Promise((r) => setTimeout(r, 10));
+    inFlight--;
+    return { data: { success: true, results: { tickets: [] } } };
+  });
+
+  const subs = [];
+  for (let i = 0; i < 18; i++) {
+    subs.push({
+      sessionId: String(910000 + i),
+      cinemaId: 'VIV',
+      movieTitle: `Movie ${i}`,
+      showTime: '20:30',
+      areaCategory: '0000000009',
+      targetCodes: ['5785'],
+      alertedCodes: [],
+      alerted: false,
+      failCount: 0
+    });
+  }
+  monitor.setSubscriptions(subs);
+  t.after(() => monitor.setSubscriptions([]));
+
+  await monitor.runProbeCycle();
+
+  assert.equal(totalCalls, 18, 'every subscription is fetched once');
+  assert.equal(maxInFlight, 6, 'in-flight fetches must use and respect the concurrency cap of 6');
+});
+
+test('runProbeCycle: a slow fetch does not block unrelated subs and Phase 2 preserves snapshot order', async (t) => {
+  t.mock.method(fs, 'writeFileSync', () => {});
+  t.mock.method(fs, 'renameSync', () => {});
+  t.mock.method(console, 'error', () => {});
+
+  let releaseSlow;
+  const slowGate = new Promise((resolve) => { releaseSlow = resolve; });
+  const finishedFetches = [];
+  const alertOrder = [];
+
+  t.mock.method(axios, 'post', async (url, data) => {
+    if (url.includes('api.telegram.org')) {
+      const m = String(data.text).match(/场次: <code>(\d+)<\/code>/);
+      if (m) alertOrder.push(m[1]);
+      return { data: { ok: true, result: {} } };
+    }
+    const sid = data.sessionid;
+    if (sid === '920009') {
+      await slowGate;
+    } else {
+      await new Promise((r) => setTimeout(r, 2));
+    }
+    finishedFetches.push(sid);
+    const hasAlert = sid === '920009' || sid === '920000';
+    return {
+      data: {
+        success: true,
+        results: {
+          tickets: hasAlert
+            ? [{ ticketTypeCode: '5785', description: 'Promo', priceInCents: 600, quantityAvailablePerOrder: 20, longDescription: '' }]
+            : []
+        }
+      }
+    };
+  });
+
+  const subs = [];
+  for (let i = 0; i < 10; i++) {
+    subs.push({
+      sessionId: String(920000 + i),
+      cinemaId: 'VIV',
+      movieTitle: `Movie ${i}`,
+      showTime: '20:30',
+      areaCategory: '0000000009',
+      targetCodes: ['5785'],
+      alertedCodes: [],
+      alerted: false,
+      failCount: 0
+    });
+  }
+  monitor.setSubscriptions(subs);
+  t.after(() => monitor.setSubscriptions([]));
+
+  const cyclePromise = monitor.runProbeCycle();
+
+  // Wait until all 9 fast fetches complete while 920009 is still blocked.
+  const deadline = Date.now() + 2000;
+  while (finishedFetches.length < 9 && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assert.equal(finishedFetches.length, 9, 'all 9 unrelated subs finish fetching despite 1 hanging fetch');
+  assert.ok(!finishedFetches.includes('920009'), 'slow fetch is still pending');
+
+  releaseSlow();
+  await cyclePromise;
+
+  assert.equal(finishedFetches.length, 10);
+  // Snapshot is reversed ([920009, ..., 920000]), so 920009 alerts before 920000.
+  assert.deepEqual(alertOrder, ['920009', '920000']);
+});
+
+test('runProbeCycle: async /del during fetch phase prevents queued fetches, alerts, strikes, and removal notices', async (t) => {
+  t.mock.method(fs, 'writeFileSync', () => {});
+  t.mock.method(fs, 'renameSync', () => {});
+  t.mock.method(console, 'error', () => {});
+
+  const gates = new Map();
+  const fetchedIds = [];
+  const sends = [];
+
+  t.mock.method(axios, 'post', async (url, data) => {
+    if (url.includes('api.telegram.org')) {
+      sends.push(data.text);
+      return { data: { ok: true, result: {} } };
+    }
+    const sid = data.sessionid;
+    fetchedIds.push(sid);
+    await new Promise((resolve) => gates.set(sid, resolve));
+    if (sid === '930006') {
+      return { data: { success: false, error: { code: 'EX-V', message: 'Invalid session' } } };
+    }
+    if (sid === '930007' || sid === '930005') {
+      return {
+        data: {
+          success: true,
+          results: {
+            tickets: [{ ticketTypeCode: '5785', description: 'Promo', priceInCents: 600, quantityAvailablePerOrder: 20, longDescription: '' }]
+          }
+        }
+      };
+    }
+    return { data: { success: true, results: { tickets: [] } } };
+  });
+
+  // 8 subs: snapshot is [930007, 930006, 930005, 930004, 930003, 930002, 930001, 930000].
+  // Pool size 6 starts 930007..930002 immediately; 930001 and 930000 wait in queue.
+  const subs = [];
+  for (let i = 0; i < 8; i++) {
+    subs.push({
+      sessionId: String(930000 + i),
+      cinemaId: 'VIV',
+      movieTitle: `Movie ${i}`,
+      showTime: '20:30',
+      areaCategory: '0000000009',
+      targetCodes: ['5785'],
+      alertedCodes: [],
+      alerted: false,
+      failCount: i === 6 ? 14 : 0
+    });
+  }
+  const deadDeletedSub = subs[6];
+  const alertDeletedSub = subs[7];
+  monitor.setSubscriptions(subs);
+  t.after(() => monitor.setSubscriptions([]));
+
+  const cyclePromise = monitor.runProbeCycle();
+
+  // Wait for first 6 fetches to enter axios.post.
+  assert.equal(fetchedIds.length, 6);
+
+  // /del removes in-flight 930007 (would alert), in-flight 930006 (14 strikes + EX-V),
+  // and queued 930000 (not fetched yet).
+  monitor.setSubscriptions(
+    monitor.getSubscriptions().filter((s) => !['930007', '930006', '930000'].includes(s.sessionId))
+  );
+
+  // Release all in-flight and subsequent queued fetches.
+  for (let pass = 0; pass < 3; pass++) {
+    for (const [sid, resolve] of [...gates.entries()]) {
+      gates.delete(sid);
+      resolve();
+    }
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  await cyclePromise;
+
+  assert.ok(!fetchedIds.includes('930000'), 'queued sub deleted before its fetch slot must not be fetched');
+  assert.ok(fetchedIds.includes('930001'), 'remaining queued sub is still fetched');
+  assert.equal(sends.length, 1, 'only the surviving alertable sub (930005) notifies');
+  assert.ok(sends[0].includes('930005'));
+  assert.equal(alertDeletedSub.alerted, false, 'deleted sub must not be marked alerted');
+  assert.equal(deadDeletedSub.failCount, 14, 'deleted dead sub must not earn a 15th strike');
+});
+
+test('runProbeCycle: /del during Phase 2 notify prevents later alerts, strikes, and removal notices', async (t) => {
+  t.mock.method(fs, 'writeFileSync', () => {});
+  t.mock.method(fs, 'renameSync', () => {});
+  t.mock.method(console, 'error', () => {});
+
+  const sends = [];
+  t.mock.method(axios, 'post', async (url, data) => {
+    if (url.includes('api.telegram.org')) {
+      sends.push(data.text);
+      // While C's alert send is in flight, /del removes B (alertable) and A (15th EX-V strike).
+      if (sends.length === 1) {
+        monitor.setSubscriptions(monitor.getSubscriptions().filter((s) => s.sessionId === '940003'));
+      }
+      return { data: { ok: true, result: {} } };
+    }
+    if (data.sessionid === '940001') {
+      return { data: { success: false, error: { code: 'EX-V', message: 'Invalid session' } } };
+    }
+    return {
+      data: {
+        success: true,
+        results: {
+          tickets: [{ ticketTypeCode: '5785', description: 'Promo', priceInCents: 600, quantityAvailablePerOrder: 20, longDescription: '' }]
+        }
+      }
+    };
+  });
+
+  const subA = { sessionId: '940001', cinemaId: 'VIV', movieTitle: 'A', showTime: '20:00', areaCategory: '0000000009', targetCodes: ['5785'], alertedCodes: [], alerted: false, failCount: 14 };
+  const subB = { sessionId: '940002', cinemaId: 'VIV', movieTitle: 'B', showTime: '20:15', areaCategory: '0000000009', targetCodes: ['5785'], alertedCodes: [], alerted: false, failCount: 0 };
+  const subC = { sessionId: '940003', cinemaId: 'VIV', movieTitle: 'C', showTime: '20:30', areaCategory: '0000000009', targetCodes: ['5785'], alertedCodes: [], alerted: false, failCount: 0 };
+  monitor.setSubscriptions([subA, subB, subC]);
+  t.after(() => monitor.setSubscriptions([]));
+
+  await monitor.runProbeCycle();
+
+  assert.equal(sends.length, 1, 'only C sends before /del removes B and A');
+  assert.ok(sends[0].includes('940003'));
+  assert.equal(subC.alerted, true);
+  assert.equal(subB.alerted, false, 'B deleted mid-notify must not alert');
+  assert.equal(subA.failCount, 14, 'A deleted mid-notify must not earn a strike or removal notice');
+});
+
+test('runProbeCycle: dedup, re-arming, 15-strike removal, and outage pause hold under out-of-order concurrent fetches', async (t) => {
+  const writes = [];
+  t.mock.method(fs, 'writeFileSync', (file, data) => writes.push(JSON.parse(data)));
+  t.mock.method(fs, 'renameSync', () => {});
+  t.mock.method(console, 'error', () => {});
+
+  let cycle = 1;
+  const sends = [];
+  let inFlightSend = 0;
+  let maxConcurrentSends = 0;
+
+  // Deliberately stagger fetch delays so lower-index subs finish fetching before higher-index subs.
+  const delays = { '950001': 1, '950002': 3, '950003': 6, '950004': 10, '950005': 14, '950006': 18 };
+  const openTicket = [{ ticketTypeCode: '5785', description: 'Promo & <Deal>', priceInCents: 600, quantityAvailablePerOrder: 20, longDescription: '' }];
+  const soldOutTicket = [{ ticketTypeCode: '5785', description: 'Promo & <Deal>', priceInCents: 600, quantityAvailablePerOrder: 20, longDescription: "Today's Promotion Limit Reached" }];
+
+  t.mock.method(axios, 'post', async (url, data) => {
+    if (url.includes('api.telegram.org')) {
+      inFlightSend++;
+      if (inFlightSend > maxConcurrentSends) maxConcurrentSends = inFlightSend;
+      sends.push(data.text);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlightSend--;
+      return { data: { ok: true, result: {} } };
+    }
+    const sid = data.sessionid;
+    await new Promise((r) => setTimeout(r, delays[sid] || 1));
+    if (sid === '950001') {
+      // Outage: network timeout must pause strikes at 14.
+      throw Object.assign(new Error('timeout of 8000ms exceeded'), { code: 'ECONNABORTED' });
+    }
+    if (sid === '950002') {
+      // Dead session: 15th EX-V strike removes sub.
+      return { data: { success: false, error: { code: 'EX-V', message: 'Invalid session' } } };
+    }
+    if (sid === '950003') {
+      // Sold out in cycle 1 (re-arms), reopens in cycle 2.
+      return { data: { success: true, results: { tickets: cycle === 1 ? soldOutTicket : openTicket } } };
+    }
+    // 950004 (already alerted), 950005 (fresh), 950006 (fresh) are open in both cycles.
+    return { data: { success: true, results: { tickets: openTicket } } };
+  });
+
+  const subs = [
+    { sessionId: '950001', cinemaId: 'VIV', movieTitle: 'Outage', showTime: '18:00', areaCategory: '0000000009', targetCodes: ['5785'], alertedCodes: [], alerted: false, failCount: 14 },
+    { sessionId: '950002', cinemaId: 'VIV', movieTitle: 'Dead', showTime: '18:30', areaCategory: '0000000009', targetCodes: ['5785'], alertedCodes: [], alerted: false, failCount: 14 },
+    { sessionId: '950003', cinemaId: 'VIV', movieTitle: 'Rearm', showTime: '19:00', areaCategory: '0000000009', targetCodes: ['5785'], alertedCodes: ['5785'], alerted: true, failCount: 0 },
+    { sessionId: '950004', cinemaId: 'VIV', movieTitle: 'Dedup', showTime: '19:30', areaCategory: '0000000009', targetCodes: ['5785'], alertedCodes: ['5785'], alerted: true, failCount: 0 },
+    { sessionId: '950005', cinemaId: 'VIV', movieTitle: 'Fresh1', showTime: '20:00', areaCategory: '0000000009', targetCodes: ['5785'], alertedCodes: [], alerted: false, failCount: 0 },
+    { sessionId: '950006', cinemaId: 'VIV', movieTitle: 'Fresh2', showTime: '20:30', areaCategory: '0000000009', targetCodes: ['5785'], alertedCodes: [], alerted: false, failCount: 0 }
+  ];
+  monitor.setSubscriptions(subs);
+  t.after(() => monitor.setSubscriptions([]));
+
+  await monitor.runProbeCycle();
+
+  assert.equal(maxConcurrentSends, 1, 'Telegram notifications must remain strictly sequential');
+  assert.equal(sends.length, 3, '2 fresh alerts + 1 dead-session removal notice');
+  // Snapshot order: 950006 alert -> 950005 alert -> 950002 removal notice.
+  assert.ok(sends[0].includes('950006') && sends[0].includes('Promo &amp; &lt;Deal&gt;'));
+  assert.ok(sends[1].includes('950005'));
+  assert.ok(sends[2].includes('场次自动失效提醒') && sends[2].includes('Dead'));
+  assert.equal(writes.length, 1, 'single end-of-cycle persist');
+
+  const remaining = monitor.getSubscriptions();
+  assert.deepEqual(remaining.map((s) => s.sessionId), ['950001', '950003', '950004', '950005', '950006']);
+  assert.equal(remaining.find((s) => s.sessionId === '950001').failCount, 14, 'outage paused strikes');
+  assert.deepEqual(remaining.find((s) => s.sessionId === '950003').alertedCodes, [], 'sold-out sub re-armed');
+  assert.equal(remaining.find((s) => s.sessionId === '950003').alerted, false);
+
+  // Cycle 2: 950003 reopens and alerts; 950004/950005/950006 stay deduplicated; 950001 stays paused.
+  cycle = 2;
+  sends.length = 0;
+  await monitor.runProbeCycle();
+
+  assert.equal(sends.length, 1, 'only the reopened 950003 alerts in cycle 2');
+  assert.ok(sends[0].includes('950003'));
+  assert.equal(monitor.getSubscriptions().find((s) => s.sessionId === '950001').failCount, 14);
+  assert.equal(writes.length, 2);
+});

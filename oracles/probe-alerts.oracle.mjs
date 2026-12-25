@@ -284,14 +284,20 @@ function model(history) {
     }
     const runOnce = () => {
       let dirty = false
-      // The model follows production's order, last subscription first, to
-      // place the mid-cycle /del; no law promises an order.
+      // The model follows production's two-phase pipeline (concurrent fetch in
+      // reverse order, then sequential processing in the same order) to place
+      // the mid-cycle /del; no law promises an order.
       const order = subs.map((_, i) => i).filter((i) => subs[i].present).reverse()
+      const fetched = []
       for (const i of order) {
         const sub = subs[i]
         if (!sub.present) continue
         fetches[sub.id] = (fetches[sub.id] || 0) + 1
+        fetched.push(i)
         delDuring('fetch', sub)
+      }
+      for (const i of fetched) {
+        const sub = subs[i]
         const entry = cycle.subs[i]
         if (!sub.present) {
           if (entry.outcome === 'dead' && sub.strikes >= 14) reached.add('del-in-flight-dead')
