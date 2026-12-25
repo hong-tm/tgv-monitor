@@ -1,6 +1,17 @@
 const crypto = require('crypto');
+const https = require('https');
 const axios = require('axios');
 const { COMMON_HEADERS, DEFAULT_AREA_CATEGORY } = require('./config');
+
+// Reuse IPv4 TLS sockets across the 60s probe interval (Node's globalAgent drops idle sockets at 5s)
+// and cap burst fan-out to 6 concurrent connections.
+const TGV_HTTPS_AGENT = new https.Agent({
+  family: 4,
+  keepAlive: true,
+  keepAliveMsecs: 15000,
+  maxSockets: 6,
+  maxFreeSockets: 6
+});
 
 function generateUserSessionId() {
   return crypto.randomBytes(16).toString('hex');
@@ -26,7 +37,7 @@ const movieMetaCache = new Map(); // `${movieId}_${cinemaId}_${date}` -> { expir
 // "no match", same as the pre-split single-file behaviour.
 async function fetchMovieIds(cinemaId) {
   try {
-    const res = await axios.post(`${API_BASE}/moviesession_getcinemamovies`, { cinemaid: cinemaId }, { headers: COMMON_HEADERS, timeout: 8000 });
+    const res = await axios.post(`${API_BASE}/moviesession_getcinemamovies`, { cinemaid: cinemaId }, { headers: COMMON_HEADERS, timeout: 8000, httpsAgent: TGV_HTTPS_AGENT });
     return res.data?.results?.movieidlist || [];
   } catch (e) {
     return [];
@@ -39,7 +50,7 @@ async function fetchMovieMeta(movieId, cinemaId, date) {
   const hit = movieMetaCache.get(key);
   if (hit && hit.expires > Date.now()) return hit.meta;
   try {
-    const res = await axios.post(`${API_BASE}/moviesession_get`, { cinemaid: cinemaId, businessdate: date, movieid: movieId }, { headers: COMMON_HEADERS, timeout: 8000 });
+    const res = await axios.post(`${API_BASE}/moviesession_get`, { cinemaid: cinemaId, businessdate: date, movieid: movieId }, { headers: COMMON_HEADERS, timeout: 8000, httpsAgent: TGV_HTTPS_AGENT });
     const movie = res.data?.results?.movies?.[0];
     const meta = movie?.recid ? { movieId: movie.recid, name: movie.name, itemkey: movie.itemkey } : null;
     if (movieMetaCache.size >= MAX_META_CACHE && !movieMetaCache.has(key)) {
@@ -57,7 +68,7 @@ async function fetchMovieMeta(movieId, cinemaId, date) {
 // nearest session date; resolve that date, then read the metadata from it.
 async function fetchNearestDate(movieId, cinemaId) {
   try {
-    const res = await axios.post(`${API_BASE}/moviesession_getnearestsessiondate`, { cinemaid: cinemaId, movieid: movieId }, { headers: COMMON_HEADERS, timeout: 8000 });
+    const res = await axios.post(`${API_BASE}/moviesession_getnearestsessiondate`, { cinemaid: cinemaId, movieid: movieId }, { headers: COMMON_HEADERS, timeout: 8000, httpsAgent: TGV_HTTPS_AGENT });
     const when = res.data?.results?.showtimemy;
     return when ? when.substring(0, 10) : null;
   } catch (e) {
@@ -115,7 +126,7 @@ async function fetchMovieSessions(movieId, cinemaId = 'VIV', date = null) {
   };
 
   try {
-    const res = await axios.post(url, payload, { headers: COMMON_HEADERS, timeout: 8000 });
+    const res = await axios.post(url, payload, { headers: COMMON_HEADERS, timeout: 8000, httpsAgent: TGV_HTTPS_AGENT });
     const movieMeta = res.data?.results?.movies?.[0] || {};
     const movieName = movieMeta.name || '未知电影';
     const cinemaNode = res.data?.results?.businessday?.cinemas?.[0];
@@ -163,7 +174,7 @@ async function fetchTickets(cinemaId, sessionId, areaCategory = DEFAULT_AREA_CAT
     usetemplateuser: true
   };
 
-  const res = await axios.post(url, payload, { headers: COMMON_HEADERS, timeout: 8000 });
+  const res = await axios.post(url, payload, { headers: COMMON_HEADERS, timeout: 8000, httpsAgent: TGV_HTTPS_AGENT });
   const body = res.data;
   // A dead/expired session answers HTTP 200 with success:false (error EX-V).
   // Returning [] here would silently reset failCount and the 15-strike
@@ -180,6 +191,7 @@ async function fetchTickets(cinemaId, sessionId, areaCategory = DEFAULT_AREA_CAT
 }
 
 module.exports = {
+  TGV_HTTPS_AGENT,
   generateUserSessionId,
   getTodayBusinessDate,
   fetchMovieByItemKey,
