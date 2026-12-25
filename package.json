@@ -7,7 +7,8 @@
     "start": "node monitor.js",
     "test": "node --test",
     "test:oracles": "vitest run --config vitest.config.mts",
-    "smoke:live": "node scripts/live-smoke.js"
+    "smoke:live": "node scripts/live-smoke.js",
+    "bench": "node scripts/benchmark.js"
   },
   "keywords": [],
   "author": "",
