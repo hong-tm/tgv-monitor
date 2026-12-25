@@ -8,6 +8,7 @@ const { TG_CHAT_ID } = require('./config');
 // so a long dashboard or /list used to send nothing at all. Split on block
 // boundaries under the limit; the inline keyboard rides the last chunk.
 const TG_CHUNK_LIMIT = 3800;
+const DASHBOARD_CONCURRENCY = 6;
 function chunkBlocks(blocks) {
   const chunks = [];
   let cur = '';
@@ -108,7 +109,8 @@ async function showTicketSelection(cinemaId, sessionId, movieName, showTime) {
 }
 
 async function sendRealtimeDashboard(messageIdToEdit = null) {
-  if (getSubscriptions().length === 0) {
+  const subs = getSubscriptions().slice();
+  if (subs.length === 0) {
     const emptyMsg = 'ℹ️ 当前无监控任务。';
     if (messageIdToEdit) {
       return await callTgApi('editMessageText', { chat_id: TG_CHAT_ID, message_id: messageIdToEdit, text: emptyMsg });
@@ -117,32 +119,45 @@ async function sendRealtimeDashboard(messageIdToEdit = null) {
   }
 
   const now = new Date().toLocaleTimeString('zh-CN', { timeZone: 'Asia/Kuala_Lumpur' });
-  const blocks = [`📊 <b>TGV 实时票况看板</b>\n更新时间: <code>${escapeHtml(now)}</code>\n───────────────────\n`];
+  const blocks = new Array(subs.length + 1);
+  blocks[0] = `📊 <b>TGV 实时票况看板</b>\n更新时间: <code>${escapeHtml(now)}</code>\n───────────────────\n`;
 
-  for (const s of getSubscriptions()) {
-    let block = `🎬 <b>《${escapeHtml(s.movieTitle || '未知电影')}》</b> (${escapeHtml(s.showTime || '')})\n` +
-            `📍 影院: ${escapeHtml(s.cinemaId)} | 场次: <code>${escapeHtml(s.sessionId)}</code>\n`;
-    try {
-      const tickets = await fetchTickets(s.cinemaId, s.sessionId, s.areaCategory);
-      for (const code of s.targetCodes) {
-        const t = tickets.find(item => String(item.ticketTypeCode) === code);
-        if (!t) {
-          block += `  • <code>${escapeHtml(code)}</code>: <i>未在售/已下架</i>\n`;
-          continue;
+  let nextIndex = 0;
+  const workerCount = Math.min(DASHBOARD_CONCURRENCY, subs.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (nextIndex < subs.length) {
+      const idx = nextIndex++;
+      const s = subs[idx];
+      let block = `🎬 <b>《${escapeHtml(s.movieTitle || '未知电影')}》</b> (${escapeHtml(s.showTime || '')})\n` +
+              `📍 影院: ${escapeHtml(s.cinemaId)} | 场次: <code>${escapeHtml(s.sessionId)}</code>\n`;
+      try {
+        const tickets = await fetchTickets(s.cinemaId, s.sessionId, s.areaCategory);
+        const byCode = new Map();
+        for (const item of tickets) {
+          const key = String(item.ticketTypeCode);
+          if (!byCode.has(key)) byCode.set(key, item);
         }
-        const quota = t.quantityAvailablePerOrder;
-        const limitReached = isPromoSoldOut(t);
-        // quota is the per-order cap and stays >0 after the daily limit; never show it as stock
-        const onSale = quota > 0 && !limitReached;
-        const status = onSale ? '🟢 <b>有票可抢</b>' : '🔴 额度已尽';
-        block += `  • <b>${escapeHtml(t.description)}</b> (RM${t.priceInCents / 100}): ${status}\n`;
+        for (const code of s.targetCodes) {
+          const t = byCode.get(code);
+          if (!t) {
+            block += `  • <code>${escapeHtml(code)}</code>: <i>未在售/已下架</i>\n`;
+            continue;
+          }
+          const quota = t.quantityAvailablePerOrder;
+          const limitReached = isPromoSoldOut(t);
+          // quota is the per-order cap and stays >0 after the daily limit; never show it as stock
+          const onSale = quota > 0 && !limitReached;
+          const status = onSale ? '🟢 <b>有票可抢</b>' : '🔴 额度已尽';
+          block += `  • <b>${escapeHtml(t.description)}</b> (RM${t.priceInCents / 100}): ${status}\n`;
+        }
+      } catch (e) {
+        block += `  • <i>请求失败: ${escapeHtml(e.message)}</i>\n`;
       }
-    } catch (e) {
-      block += `  • <i>请求失败: ${escapeHtml(e.message)}</i>\n`;
+      block += `───────────────────\n`;
+      blocks[idx + 1] = block;
     }
-    block += `───────────────────\n`;
-    blocks.push(block);
-  }
+  });
+  await Promise.all(workers);
 
   const markup = {
     inline_keyboard: [[
