@@ -58,9 +58,14 @@ const sessionCache = new Map();
 // Bounded cache: keeps only recent entries so long-running memory does not grow without limit
 const MAX_SESSION_CACHE = 500;
 function cacheSession(key, value) {
-  if (sessionCache.size >= MAX_SESSION_CACHE && !sessionCache.has(key)) {
+  if (sessionCache.has(key)) {
+    // Move refreshed keys to the tail so active sessions are not FIFO-evicted first.
+    sessionCache.delete(key);
+  }
+  while (sessionCache.size >= MAX_SESSION_CACHE) {
     const oldest = sessionCache.keys().next().value;
-    if (oldest !== undefined) sessionCache.delete(oldest);
+    if (oldest === undefined) break;
+    sessionCache.delete(oldest);
   }
   sessionCache.set(key, value);
 }

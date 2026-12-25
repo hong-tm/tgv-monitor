@@ -203,3 +203,28 @@ test('loadSubscriptions normalizes legacy single-code areaCategory to the union'
   assert.equal(loaded[0].areaCategory, '0000000009,0000000027,0000000005', 'a legacy single code is upgraded on load');
   assert.equal(loaded[1].areaCategory, '0000000009,0000000027,0000000005', 'the union value passes through untouched');
 });
+
+test('cacheSession preserves LRU refresh order while bounding sessionCache to 500 entries', (t) => {
+  const prev = new Map(store.sessionCache);
+  t.after(() => {
+    store.sessionCache.clear();
+    for (const [k, v] of prev) store.sessionCache.set(k, v);
+  });
+
+  store.sessionCache.clear();
+  for (let i = 0; i < 500; i++) {
+    store.cacheSession(`VIV_${i}`, { movieName: `Movie ${i}`, showTime: '20:00' });
+  }
+  assert.equal(store.sessionCache.size, 500);
+
+  // Refresh the oldest entry so it moves to the tail instead of getting FIFO-evicted first.
+  store.cacheSession('VIV_0', { movieName: 'Movie 0 Refreshed', showTime: '21:00' });
+  assert.equal(store.sessionCache.size, 500);
+
+  // Adding a 501st distinct entry evicts VIV_1 (now oldest), keeping refreshed VIV_0 alive.
+  store.cacheSession('VIV_500', { movieName: 'Movie 500', showTime: '22:00' });
+  assert.equal(store.sessionCache.size, 500);
+  assert.deepEqual(store.sessionCache.get('VIV_0'), { movieName: 'Movie 0 Refreshed', showTime: '21:00' });
+  assert.equal(store.sessionCache.has('VIV_1'), false, 'un-refreshed oldest entry must be evicted');
+  assert.equal(store.sessionCache.has('VIV_500'), true);
+});

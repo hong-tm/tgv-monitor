@@ -571,3 +571,115 @@ test('a sub deleted while its probe fetch fails earns no strike and no removal n
   assert.equal(sub.failCount, 14);
   assert.equal(sent.length, 0, 'no auto-removal notice for a sub the user already deleted');
 });
+
+test('suball skips disk write when subscription is unchanged and no save is pending, keeping exact reply', async (t) => {
+  isolate(t);
+  const writes = mockWrites(t);
+  const { sent } = mockAxios(t, {
+    moviesession_gettickets: {
+      data: {
+        results: {
+          tickets: [
+            { ticketTypeCode: 5785, description: 'A', descriptionAlt: 'PROMO X', priceInCents: 600 },
+            { ticketTypeCode: 6336, description: 'B', priceInCents: 700 }
+          ]
+        }
+      }
+    }
+  });
+  store.cacheSession('VIV_157699', { movieName: 'Spider Man', showTime: '20:30' });
+  store.setSubscriptions([{
+    sessionId: '157699',
+    cinemaId: 'VIV',
+    movieTitle: 'Spider Man',
+    showTime: '20:30',
+    areaCategory: '0000000009,0000000027,0000000005',
+    targetCodes: ['5785', '6336'],
+    targetDetails: { 5785: { name: 'A', price: 6 }, 6336: { name: 'B', price: 7 } },
+    alerted: false,
+    alertedCodes: [],
+    failCount: 0
+  }]);
+
+  await handleCallbackQuery({ id: 'cb-noop', data: 'suball|VIV|157699', message: { message_id: 2, chat: { id: TG_CHAT_ID } } });
+
+  assert.equal(writes.length, 0, 'unchanged suball with no pending save must not write to disk');
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].method, 'answerCallbackQuery');
+  assert.equal(sent[0].payload.text, '已订阅促销票！');
+  assert.equal(
+    sent[1].payload.text,
+    '✅ <b>《Spider Man》已添加促销票监控！</b>\n时间: <code>20:30</code>\n包含票种:\n• A\n• B'
+  );
+});
+
+test('suball persists when a new code is added, metadata updates, a new sub is created, or a save is pending', async (t) => {
+  isolate(t);
+  t.mock.method(console, 'error', () => {});
+  let failWrite = false;
+  let writeCount = 0;
+  t.mock.method(fs, 'writeFileSync', () => {
+    if (failWrite) throw new Error('ENOSPC');
+    writeCount++;
+  });
+  t.mock.method(fs, 'renameSync', () => {});
+  t.after(() => {
+    failWrite = false;
+    if (store.hasPendingSave()) store.persistSubscriptions();
+  });
+
+  const { sent } = mockAxios(t, {
+    moviesession_gettickets: {
+      data: {
+        results: {
+          tickets: [
+            { ticketTypeCode: 5785, description: 'A', descriptionAlt: 'PROMO X', priceInCents: 600 },
+            { ticketTypeCode: 6336, description: 'B', priceInCents: 700 }
+          ]
+        }
+      }
+    }
+  });
+
+  // 1) New subscription created -> must persist.
+  store.setSubscriptions([]);
+  store.cacheSession('VIV_157699', { movieName: 'Spider Man', showTime: '20:30' });
+  await handleCallbackQuery({ id: 'cb-1', data: 'suball|VIV|157699', message: { message_id: 2, chat: { id: TG_CHAT_ID } } });
+  assert.equal(writeCount, 1, 'new suball subscription must persist');
+
+  // 2a) Metadata update (movieTitle changed) with all codes already present -> must persist.
+  store.cacheSession('VIV_157699', { movieName: 'Spider-Man: Brand New Day', showTime: '20:30' });
+  await handleCallbackQuery({ id: 'cb-2a', data: 'suball|VIV|157699', message: { message_id: 2, chat: { id: TG_CHAT_ID } } });
+  assert.equal(writeCount, 2, 'suball movieTitle change must persist');
+
+  // 2b) Metadata update (showTime changed) with all codes already present -> must persist.
+  store.cacheSession('VIV_157699', { movieName: 'Spider-Man: Brand New Day', showTime: '21:00' });
+  await handleCallbackQuery({ id: 'cb-2b', data: 'suball|VIV|157699', message: { message_id: 2, chat: { id: TG_CHAT_ID } } });
+  assert.equal(writeCount, 3, 'suball showTime change must persist');
+
+  // 3) New promo code added (remove 6336 so suball adds it back) -> must persist.
+  store.getSubscriptions()[0].targetCodes = ['5785'];
+  await handleCallbackQuery({ id: 'cb-3', data: 'suball|VIV|157699', message: { message_id: 2, chat: { id: TG_CHAT_ID } } });
+  assert.equal(writeCount, 4, 'suball adding a new promo code must persist');
+
+  // 4) Unchanged suball while hasPendingSave() is true -> must retry persist and surface save-failed note if it fails.
+  failWrite = true;
+  assert.equal(store.persistSubscriptions(), false);
+  assert.equal(store.hasPendingSave(), true);
+
+  await handleCallbackQuery({ id: 'cb-4', data: 'suball|VIV|157699', message: { message_id: 2, chat: { id: TG_CHAT_ID } } });
+  assert.equal(store.hasPendingSave(), true, 'failed retry keeps pending flag raised');
+  assert.match(lastSend(sent).payload.text, /写入磁盘失败/, 'failed pending-save retry surfaces warning note');
+
+  // 5) Once disk recovers, an unchanged suball clears the pending save via one write.
+  failWrite = false;
+  await handleCallbackQuery({ id: 'cb-5', data: 'suball|VIV|157699', message: { message_id: 2, chat: { id: TG_CHAT_ID } } });
+  assert.equal(writeCount, 5, 'unchanged suball retries and flushes pending save');
+  assert.equal(store.hasPendingSave(), false);
+  assert.doesNotMatch(lastSend(sent).payload.text, /写入磁盘失败/);
+
+  // 6) Follow-up unchanged suball (including sessionCache miss with placeholder fallback) writes nothing.
+  store.sessionCache.delete('VIV_157699');
+  await handleCallbackQuery({ id: 'cb-6', data: 'suball|VIV|157699', message: { message_id: 2, chat: { id: TG_CHAT_ID } } });
+  assert.equal(writeCount, 5, 'no further writes once state is clean and persisted');
+});
