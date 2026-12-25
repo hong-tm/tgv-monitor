@@ -886,3 +886,254 @@ test('sendRealtimeDashboard handles mixed success/error subs and preserves first
   const posC = text.indexOf('《Sub C》');
   assert.ok(posA >= 0 && posA < posB && posB < posC, 'rendered blocks must stay in subscription order');
 });
+
+// --- catalogue cache, bounded fan-out, and sessions snapshot reuse --------------
+
+const { fetchMovieSessions, getTodayBusinessDate } = require('../src/tgv-api.js');
+
+test('warm fetchMovieByItemKey hits namespaced cache with zero network calls and clears via movieMetaCache.clear()', async (t) => {
+  movieMetaCache.clear();
+  t.after(() => movieMetaCache.clear());
+
+  let networkCalls = 0;
+  t.mock.method(axios, 'post', async (url, payload) => {
+    networkCalls++;
+    if (url.endsWith('moviesession_getcinemamovies')) {
+      return { data: { results: { movieidlist: ['m-today', 'm-future'] } } };
+    }
+    if (url.endsWith('moviesession_getnearestsessiondate')) {
+      return { data: { results: { sessionfound: true, showtimemy: '2026-12-30T16:00:00' } } };
+    }
+    if (url.endsWith('moviesession_get')) {
+      if (payload.movieid === 'm-today') {
+        return { data: { results: { movies: [{ recid: 'm-today', name: 'Today Film', itemkey: 'today-film' }] } } };
+      }
+      if (payload.businessdate === '2026-12-30') {
+        return { data: { results: { movies: [{ recid: 'm-future', name: 'Future Film', itemkey: 'future-film' }] } } };
+      }
+      return { data: { results: { movies: null } } };
+    }
+    return { data: {} };
+  });
+
+  // Cold lookup for advance-selling movie populates ids, today meta, nearestDate, and future meta.
+  assert.deepEqual(
+    await fetchMovieByItemKey('future-film', 'VIV'),
+    { movieId: 'm-future', name: 'Future Film', nearestDate: '2026-12-30' }
+  );
+  assert.equal(networkCalls, 5); // 1 ids + 2 today metas + 1 nearest + 1 future meta
+
+  // Warm lookups for both showing and advance-selling movies make zero network calls.
+  networkCalls = 0;
+  assert.deepEqual(await fetchMovieByItemKey('today-film', 'VIV'), { movieId: 'm-today', name: 'Today Film' });
+  assert.deepEqual(
+    await fetchMovieByItemKey('future-film', 'VIV'),
+    { movieId: 'm-future', name: 'Future Film', nearestDate: '2026-12-30' }
+  );
+  assert.equal(networkCalls, 0, 'warm catalogue lookups must make zero network calls');
+
+  // Clearing movieMetaCache wipes ids, meta, nearest, and sessions caches together.
+  movieMetaCache.clear();
+  assert.equal(movieMetaCache.size, 0);
+  await fetchMovieByItemKey('future-film', 'VIV');
+  assert.equal(networkCalls, 5, 'after movieMetaCache.clear(), ids + meta + nearest must re-fetch');
+});
+
+test('empty or failed fetchMovieIds and fetchNearestDate responses are never cached', async (t) => {
+  movieMetaCache.clear();
+  t.after(() => movieMetaCache.clear());
+
+  let idsAttempt = 0;
+  let nearestAttempt = 0;
+  t.mock.method(axios, 'post', async (url, payload) => {
+    if (url.endsWith('moviesession_getcinemamovies')) {
+      idsAttempt++;
+      if (idsAttempt === 1) throw new Error('network error');
+      if (idsAttempt === 2) return { data: { results: { movieidlist: [] } } };
+      return { data: { results: { movieidlist: ['m-future'] } } };
+    }
+    if (url.endsWith('moviesession_getnearestsessiondate')) {
+      nearestAttempt++;
+      if (nearestAttempt === 1) throw new Error('timeout');
+      if (nearestAttempt === 2) return { data: { results: {} } };
+      return { data: { results: { sessionfound: true, showtimemy: '2026-12-30T18:00:00' } } };
+    }
+    if (url.endsWith('moviesession_get')) {
+      if (payload.businessdate === '2026-12-30') {
+        return { data: { results: { movies: [{ recid: 'm-future', name: 'Future', itemkey: 'future' }] } } };
+      }
+      return { data: { results: { movies: null } } };
+    }
+    return { data: {} };
+  });
+
+  // Attempt 1: ids throws -> null, NOT cached.
+  assert.equal(await fetchMovieByItemKey('future', 'VIV'), null);
+  // Attempt 2: ids returns [] -> null, NOT cached.
+  assert.equal(await fetchMovieByItemKey('future', 'VIV'), null);
+  // Attempt 3: ids succeeds (cached), nearest throws -> null, nearest NOT cached.
+  assert.equal(await fetchMovieByItemKey('future', 'VIV'), null);
+  // Attempt 4: ids hit cache, nearest returns null -> null, nearest NOT cached.
+  assert.equal(await fetchMovieByItemKey('future', 'VIV'), null);
+  // Attempt 5: ids hit cache, nearest succeeds -> resolved!
+  assert.deepEqual(
+    await fetchMovieByItemKey('future', 'VIV'),
+    { movieId: 'm-future', name: 'Future', nearestDate: '2026-12-30' }
+  );
+  assert.equal(idsAttempt, 3, 'ids retried after error and empty list, then cached once non-empty');
+  assert.equal(nearestAttempt, 3, 'nearestDate retried after error and null, then cached once resolved');
+});
+
+test('catalogue cache sweeps expired entries before FIFO-evicting live ones and refreshes key order', async (t) => {
+  movieMetaCache.clear();
+  t.after(() => movieMetaCache.clear());
+
+  let now = 1_000_000;
+  t.mock.method(Date, 'now', () => now);
+
+  // Fill to capacity (500): 1 expired entry at the head, 498 live entries, 1 target live entry.
+  movieMetaCache.set('expired-head', { expires: now - 1, value: 'stale' });
+  movieMetaCache.set('live-oldest', { expires: now + 600_000, value: 'keep-me' });
+  for (let i = 0; i < 498; i++) {
+    movieMetaCache.set(`live-${i}`, { expires: now + 600_000, value: i });
+  }
+  assert.equal(movieMetaCache.size, 500);
+
+  t.mock.method(axios, 'post', async (url) => {
+    if (url.endsWith('moviesession_getcinemamovies')) {
+      return { data: { results: { movieidlist: ['m1'] } } };
+    }
+    if (url.endsWith('moviesession_get')) {
+      return { data: { results: { movies: [{ recid: 'm1', name: 'One', itemkey: 'one' }] } } };
+    }
+    return { data: {} };
+  });
+
+  // Inserting `ids:VIV` at capacity 500 must sweep `expired-head` instead of evicting `live-oldest`.
+  // Then inserting `meta:m1_VIV_...` at capacity 500 evicts `live-oldest`.
+  await fetchMovieByItemKey('one', 'VIV');
+  assert.equal(movieMetaCache.has('expired-head'), false, 'expired entry swept on capacity');
+  assert.equal(movieMetaCache.has('ids:VIV'), true);
+  assert.equal(movieMetaCache.size, 500);
+
+  // Refreshing a live key moves it to the tail so it survives subsequent FIFO eviction.
+  movieMetaCache.clear();
+  const today = getTodayBusinessDate();
+  const sessionKey = `sessions:m1_VIV_${today}`;
+  movieMetaCache.set(sessionKey, { expires: now + 15_000, value: { movieName: 'Old', businessDate: today, sessions: [] } });
+  for (let i = 0; i < 498; i++) {
+    movieMetaCache.set(`pad-${i}`, { expires: now + 600_000, value: i });
+  }
+  t.mock.method(axios, 'post', async (url) => {
+    if (url.endsWith('moviesession_getcinemamovies')) {
+      return { data: { results: { movieidlist: ['m1'] } } };
+    }
+    if (url.endsWith('moviesession_get')) {
+      return { data: { results: { movies: [{ recid: 'm1', name: 'One', itemkey: 'one' }], businessday: { cinemas: [] } } } };
+    }
+    return { data: {} };
+  });
+  // `fetchMovieMeta` refreshes live `sessionKey` (delete-before-set) while adding `ids:VIV` and `meta:...`,
+  // so `pad-0` is FIFO-evicted instead of the refreshed `sessionKey`.
+  await fetchMovieByItemKey('one', 'VIV');
+  assert.equal(movieMetaCache.has(sessionKey), true, 'refreshed live key must survive FIFO eviction');
+  assert.equal(movieMetaCache.has('pad-0'), false, 'un-refreshed oldest entry is FIFO-evicted instead');
+  const keys = [...movieMetaCache.keys()];
+  assert.ok(keys.indexOf(sessionKey) > keys.indexOf('pad-497'), 'refreshed live key moved to the tail');
+});
+
+test('fetchMovieByItemKey populates a 15s sessions snapshot reused by fetchMovieSessions, without poisoning on movies: null', async (t) => {
+  movieMetaCache.clear();
+  t.after(() => movieMetaCache.clear());
+
+  let now = 2_000_000;
+  t.mock.method(Date, 'now', () => now);
+
+  let sessionGetCalls = 0;
+  const today = getTodayBusinessDate();
+  t.mock.method(axios, 'post', async (url, payload) => {
+    if (url.endsWith('moviesession_getcinemamovies')) {
+      return { data: { results: { movieidlist: ['m-today', 'm-null'] } } };
+    }
+    if (url.endsWith('moviesession_get')) {
+      sessionGetCalls++;
+      if (payload.movieid === 'm-today') {
+        return {
+          data: {
+            results: {
+              movies: [{ recid: 'm-today', name: 'Snapshot Movie', itemkey: 'snapshot-movie' }],
+              businessday: {
+                cinemas: [{
+                  movies: [{
+                    experiences: [{
+                      sessions: [{ sessionid: 55501, screenname: 'Hall 3', showtimemy: `${today}T20:15:00` }]
+                    }]
+                  }]
+                }]
+              }
+            }
+          }
+        };
+      }
+      return { data: { results: { movies: null } } };
+    }
+    return { data: {} };
+  });
+
+  const found = await fetchMovieByItemKey('snapshot-movie', 'VIV');
+  assert.deepEqual(found, { movieId: 'm-today', name: 'Snapshot Movie' });
+  assert.equal(sessionGetCalls, 2);
+
+  // Within 15s, fetchMovieSessions reuses the parsed snapshot with zero extra HTTP calls.
+  now += 10_000;
+  const cachedSessions = await fetchMovieSessions('m-today', 'VIV', today);
+  assert.equal(sessionGetCalls, 2, 'must reuse 15s sessions snapshot from fetchMovieMeta');
+  assert.deepEqual(cachedSessions, {
+    movieName: 'Snapshot Movie',
+    businessDate: today,
+    sessions: [{ sessionId: '55501', screen: 'Hall 3', time: '20:15', showTimeMy: `${today}T20:15:00` }]
+  });
+
+  // movies: null must NOT poison the sessions cache for m-null.
+  await fetchMovieSessions('m-null', 'VIV', today);
+  assert.equal(sessionGetCalls, 3, 'movies: null must not populate the sessions snapshot cache');
+
+  // After 15s TTL expires, fetchMovieSessions fetches fresh data from TGV.
+  now += 6_000; // total 16s since initial fetch
+  await fetchMovieSessions('m-today', 'VIV', today);
+  assert.equal(sessionGetCalls, 4, 'sessions snapshot must expire after 15s');
+});
+
+test('fetchMovieByItemKey bounds concurrent fan-out to 6 in-flight requests', async (t) => {
+  movieMetaCache.clear();
+  t.after(() => movieMetaCache.clear());
+
+  const ids = Array.from({ length: 18 }, (_, i) => `m-${i}`);
+  let inFlight = 0;
+  let maxInFlight = 0;
+
+  t.mock.method(axios, 'post', async (url, payload) => {
+    if (url.endsWith('moviesession_getcinemamovies')) {
+      return { data: { results: { movieidlist: ids } } };
+    }
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise((r) => setTimeout(r, 5));
+    inFlight--;
+
+    if (url.endsWith('moviesession_getnearestsessiondate')) {
+      return { data: { results: { sessionfound: true, showtimemy: '2026-12-30T19:00:00' } } };
+    }
+    if (url.endsWith('moviesession_get')) {
+      if (payload.businessdate === '2026-12-30') {
+        return { data: { results: { movies: [{ recid: payload.movieid, name: `Movie ${payload.movieid}`, itemkey: payload.movieid }] } } };
+      }
+      return { data: { results: { movies: null } } };
+    }
+    return { data: {} };
+  });
+
+  const res = await fetchMovieByItemKey('m-17', 'VIV');
+  assert.deepEqual(res, { movieId: 'm-17', name: 'Movie m-17', nearestDate: '2026-12-30' });
+  assert.ok(maxInFlight >= 2 && maxInFlight <= 6, `expected bounded fan-out in [2, 6], saw ${maxInFlight}`);
+});
