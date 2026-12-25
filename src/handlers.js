@@ -3,7 +3,7 @@ const { fetchMovieByItemKey, fetchTickets, isPromoSoldOut } = require('./tgv-api
 const { getSubscriptions, setSubscriptions, persistSubscriptions, sessionCache, cacheSession, upsertSubscription } = require('./store');
 const { parseCallback } = require('./payload');
 const { showSessionsByMovieId, showTicketSelection, sendRealtimeDashboard, sendHelp, sendSubscriptionList } = require('./views');
-const { escapeHtml } = require('./util');
+const { escapeHtml, formatKlTime } = require('./util');
 const { TG_CHAT_ID, PROMO_TICKET_CODES } = require('./config');
 const { classifyInput } = require('./input-classifier');
 
@@ -102,7 +102,7 @@ async function handleMessage(msg) {
   }
 
   if (text.startsWith('/status')) {
-    const now = new Date().toLocaleTimeString('zh-CN', { timeZone: 'Asia/Kuala_Lumpur' });
+    const now = formatKlTime();
     return await notifyUser(`🟢 <b>系统正常运行中</b>\n当前时间: <code>${escapeHtml(now)}</code>\n监控中场次: <b>${getSubscriptions().length}</b> 个`);
   }
 

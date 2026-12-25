@@ -1,7 +1,7 @@
 const { notifyUser } = require('./telegram');
 const { fetchTickets, isPromoSoldOut } = require('./tgv-api');
 const { getSubscriptions, persistSubscriptions, hasPendingSave } = require('./store');
-const { escapeHtml } = require('./util');
+const { escapeHtml, formatKlTime } = require('./util');
 
 let probeRunning = false;
 async function runProbeCycle() {
@@ -11,7 +11,7 @@ async function runProbeCycle() {
   }
   probeRunning = true;
   try {
-    const now = new Date().toLocaleTimeString('zh-CN', { timeZone: 'Asia/Kuala_Lumpur' });
+    const now = formatKlTime();
     let dirty = false;
 
     // Iterate a copy: /del replaces the live array mid-cycle, and indexing the
