@@ -181,6 +181,58 @@ test('callTgApi pins IPv4 and gives the long-poll timeout slack', async (t) => {
   assert.equal(captured[1].timeout, 45000, 'long-poll needs slack beyond the 30s server hold');
 });
 
+test('TGV API calls pass shared IPv4 keep-alive httpsAgent with bounded sockets', async (t) => {
+  const {
+    TGV_HTTPS_AGENT,
+    fetchMovieByItemKey,
+    fetchMovieSessions,
+    fetchTickets,
+    movieMetaCache
+  } = require('../src/tgv-api.js');
+
+  movieMetaCache.clear();
+  t.after(() => movieMetaCache.clear());
+
+  const captured = [];
+  t.mock.method(axios, 'post', async (url, payload, cfg) => {
+    captured.push({ url, cfg });
+    if (url.endsWith('moviesession_getcinemamovies')) {
+      return { data: { results: { movieidlist: ['m-future'] } } };
+    }
+    if (url.endsWith('moviesession_getnearestsessiondate')) {
+      return { data: { results: { sessionfound: true, showtimemy: '2026-12-30T16:00:00' } } };
+    }
+    if (url.endsWith('moviesession_get')) {
+      if (payload.businessdate === '2026-12-30') {
+        return { data: { results: { movies: [{ recid: 'm-future', name: 'Future', itemkey: 'future' }] } } };
+      }
+      return { data: { results: { movies: null } } };
+    }
+    if (url.endsWith('moviesession_gettickets')) {
+      return { data: { success: true, results: { tickets: [] } } };
+    }
+    return { data: {} };
+  });
+
+  await fetchMovieByItemKey('future', 'VIV');
+  await fetchMovieSessions('m-future', 'VIV', '2026-12-30');
+  await fetchTickets('VIV', '160001');
+
+  // Covers all 5 axios.post call sites: getcinemamovies, fetchMovieMeta (today + nearest),
+  // getnearestsessiondate, fetchMovieSessions, and fetchTickets.
+  assert.equal(captured.length, 6);
+  assert.equal(TGV_HTTPS_AGENT.options.family, 4, 'must pin IPv4');
+  assert.equal(TGV_HTTPS_AGENT.keepAlive, true, 'must keep sockets alive across probe intervals');
+  assert.equal(TGV_HTTPS_AGENT.keepAliveMsecs, 15000);
+  assert.equal(TGV_HTTPS_AGENT.maxSockets, 6, 'must bound concurrent TGV sockets');
+  assert.equal(TGV_HTTPS_AGENT.maxFreeSockets, 6);
+
+  for (const { url, cfg } of captured) {
+    assert.strictEqual(cfg.httpsAgent, TGV_HTTPS_AGENT, `missing shared TGV_HTTPS_AGENT on ${url}`);
+    assert.equal(cfg.timeout, 8000, `timeout changed on ${url}`);
+  }
+});
+
 test('runProbeCycle keeps the alert pending when sendMessage fails, then delivers it once', async (t) => {
   const writes = [];
   t.mock.method(fs, 'writeFileSync', (file, data) => writes.push({ file, data }));
