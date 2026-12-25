@@ -1,6 +1,6 @@
 const { notifyUser, callTgApi } = require('./telegram');
 const { fetchMovieByItemKey, fetchTickets, isPromoSoldOut } = require('./tgv-api');
-const { getSubscriptions, setSubscriptions, persistSubscriptions, sessionCache, cacheSession, upsertSubscription } = require('./store');
+const { getSubscriptions, setSubscriptions, persistSubscriptions, hasPendingSave, sessionCache, cacheSession, upsertSubscription } = require('./store');
 const { parseCallback } = require('./payload');
 const { showSessionsByMovieId, showTicketSelection, sendRealtimeDashboard, sendHelp, sendSubscriptionList } = require('./views');
 const { escapeHtml, formatKlTime } = require('./util');
@@ -240,16 +240,21 @@ async function handleCallbackQuery(cb) {
       return await callTgApi('answerCallbackQuery', { callback_query_id: cb.id, text: '未检测到促销票种', show_alert: true });
     }
 
+    const existing = getSubscriptions().find(s => s.sessionId === sessionId && s.cinemaId === cinemaId);
+    const prevTitle = existing?.movieTitle;
+    const prevShowTime = existing?.showTime;
     const sub = upsertSubscription(cinemaId, sessionId, movieName, showTime);
+    let changed = !existing || sub.movieTitle !== prevTitle || sub.showTime !== prevShowTime;
 
     for (const pt of promoTickets) {
       const code = String(pt.ticketTypeCode);
       if (!sub.targetCodes.includes(code)) {
         sub.targetCodes.push(code);
         sub.targetDetails[code] = { name: pt.description, price: pt.priceInCents / 100 };
+        changed = true;
       }
     }
-    const saved = persistSubscriptions();
+    const saved = (changed || hasPendingSave()) ? persistSubscriptions() : true;
 
     await callTgApi('answerCallbackQuery', { callback_query_id: cb.id, text: '已订阅促销票！' });
     return await notifyUser(`✅ <b>《${escapeHtml(movieName)}》已添加促销票监控！</b>\n时间: <code>${escapeHtml(showTime)}</code>\n包含票种:\n• ` + promoTickets.map(p => escapeHtml(p.description)).join('\n• ') + (saved ? '' : SAVE_FAILED_NOTE));
