@@ -711,3 +711,178 @@ test('a failed save is retried on a later cycle with no new state change', async
   await monitor.runProbeCycle(); // flag cleared: no further writes
   assert.equal(writes.length, 1);
 });
+
+// --- dashboard bounded concurrency & Map lookup ---------------------------------
+
+const { sendRealtimeDashboard } = require('../src/views.js');
+
+test('sendRealtimeDashboard bounds concurrent ticket fetches to at most 6 in flight', async (t) => {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let tgvCalls = 0;
+  const sent = [];
+
+  t.mock.method(axios, 'post', async (url, payload) => {
+    if (url.includes('api.telegram.org')) {
+      sent.push({ method: url.split('/').pop(), payload });
+      return { data: { ok: true, result: { message_id: 1 } } };
+    }
+    tgvCalls++;
+    inFlight++;
+    if (inFlight > maxInFlight) maxInFlight = inFlight;
+    await new Promise((r) => setTimeout(r, 15));
+    inFlight--;
+    return {
+      data: {
+        results: {
+          tickets: [
+            { ticketTypeCode: '5785', description: 'Promo', priceInCents: 1000, quantityAvailablePerOrder: 20, longDescription: '' }
+          ]
+        }
+      }
+    };
+  });
+
+  const subs = Array.from({ length: 15 }, (_, i) => ({
+    sessionId: String(910000 + i),
+    cinemaId: 'VIV',
+    movieTitle: `Movie ${i}`,
+    showTime: '20:30',
+    areaCategory: '0000000009',
+    targetCodes: ['5785'],
+    targetDetails: {},
+    alerted: false,
+    alertedCodes: [],
+    failCount: 0
+  }));
+  monitor.setSubscriptions(subs);
+  t.after(() => monitor.setSubscriptions([]));
+
+  await sendRealtimeDashboard();
+
+  assert.equal(tgvCalls, 15, 'every subscription must be fetched once');
+  assert.equal(inFlight, 0, 'all fetches must settle before dashboard returns');
+  assert.equal(maxInFlight, 6, 'concurrent fetches must use and respect the 6-worker cap');
+  const fullText = sent.map((m) => m.payload.text).join('\n');
+  for (let i = 0; i < 15; i++) {
+    assert.ok(fullText.includes(`9100${String(i).padStart(2, '0')}`), `missing session ${i}`);
+  }
+});
+
+test('sendRealtimeDashboard preserves subscription order when fetches resolve out of order', async (t) => {
+  const resolveOrder = [];
+  const sent = [];
+  // Earlier sessions finish slower so the pool completes out of subscription order.
+  const delays = { 920000: 60, 920001: 45, 920002: 30, 920003: 15, 920004: 5, 920005: 0, 920006: 20, 920007: 5 };
+
+  t.mock.method(axios, 'post', async (url, payload) => {
+    if (url.includes('api.telegram.org')) {
+      sent.push({ method: url.split('/').pop(), payload });
+      return { data: { ok: true, result: { message_id: 1 } } };
+    }
+    const sid = String(payload.sessionid);
+    await new Promise((r) => setTimeout(r, delays[sid] ?? 0));
+    resolveOrder.push(sid);
+    return {
+      data: {
+        results: {
+          tickets: [
+            { ticketTypeCode: '5785', description: `Ticket ${sid}`, priceInCents: 1000, quantityAvailablePerOrder: 20, longDescription: '' }
+          ]
+        }
+      }
+    };
+  });
+
+  const subs = Array.from({ length: 8 }, (_, i) => ({
+    sessionId: String(920000 + i),
+    cinemaId: 'VIV',
+    movieTitle: `OrderMovie-${i}`,
+    showTime: `1${i}:00`,
+    areaCategory: '0000000009',
+    targetCodes: ['5785'],
+    targetDetails: {},
+    alerted: false,
+    alertedCodes: [],
+    failCount: 0
+  }));
+  monitor.setSubscriptions(subs);
+  t.after(() => monitor.setSubscriptions([]));
+
+  await sendRealtimeDashboard();
+
+  assert.notDeepEqual(
+    resolveOrder,
+    subs.map((s) => s.sessionId),
+    'test setup must resolve out of order to verify ordering preservation'
+  );
+  const fullText = sent.map((m) => m.payload.text).join('\n');
+  let prevPos = -1;
+  for (let i = 0; i < subs.length; i++) {
+    const pos = fullText.indexOf(`《OrderMovie-${i}》`);
+    assert.ok(pos > prevPos, `OrderMovie-${i} must appear after OrderMovie-${i - 1}`);
+    prevPos = pos;
+  }
+});
+
+test('sendRealtimeDashboard handles mixed success/error subs and preserves first-match lookup on duplicate codes', async (t) => {
+  const sent = [];
+
+  t.mock.method(axios, 'post', async (url, payload) => {
+    if (url.includes('api.telegram.org')) {
+      sent.push({ method: url.split('/').pop(), payload });
+      return { data: { ok: true, result: { message_id: 77 } } };
+    }
+    const sid = String(payload.sessionid);
+    if (sid === '930001') {
+      return {
+        data: {
+          results: {
+            tickets: [
+              { ticketTypeCode: '5785', description: 'First & <Best>', priceInCents: 600, quantityAvailablePerOrder: 2, longDescription: '' },
+              { ticketTypeCode: '5785', description: 'Duplicate Ignored', priceInCents: 9900, quantityAvailablePerOrder: 0, longDescription: "Today's Promotion Limit Reached" }
+            ]
+          }
+        }
+      };
+    }
+    if (sid === '930002') {
+      throw new Error('upstream <503>');
+    }
+    return {
+      data: {
+        results: {
+          tickets: [
+            { ticketTypeCode: '5759', description: 'Sold Out Promo', priceInCents: 1200, quantityAvailablePerOrder: 20, longDescription: "Today's Promotion Limit Reached" }
+          ]
+        }
+      }
+    };
+  });
+
+  monitor.setSubscriptions([
+    { sessionId: '930001', cinemaId: 'VIV', movieTitle: 'Sub A', showTime: '18:00', areaCategory: '0000000009', targetCodes: ['5785', '9999'], targetDetails: {}, alerted: false, alertedCodes: [], failCount: 0 },
+    { sessionId: '930002', cinemaId: 'VIV', movieTitle: 'Sub B', showTime: '19:00', areaCategory: '0000000009', targetCodes: ['5785'], targetDetails: {}, alerted: false, alertedCodes: [], failCount: 0 },
+    { sessionId: '930003', cinemaId: 'VIV', movieTitle: 'Sub C', showTime: '20:00', areaCategory: '0000000009', targetCodes: ['5759'], targetDetails: {}, alerted: false, alertedCodes: [], failCount: 0 }
+  ]);
+  t.after(() => monitor.setSubscriptions([]));
+
+  await sendRealtimeDashboard(77);
+
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].method, 'editMessageText');
+  assert.equal(sent[0].payload.message_id, 77);
+  assert.equal(sent[0].payload.reply_markup.inline_keyboard[0][0].callback_data, 'refresh_dashboard');
+
+  const text = sent[0].payload.text;
+  assert.ok(text.includes('<b>First &amp; &lt;Best&gt;</b> (RM6): 🟢 <b>有票可抢</b>\n'), 'first matching ticket wins and is HTML-escaped');
+  assert.ok(!text.includes('Duplicate Ignored'), 'later duplicate ticket code must not overwrite the first match');
+  assert.ok(text.includes('<code>9999</code>: <i>未在售/已下架</i>\n'), 'missing code renders unavailable notice');
+  assert.ok(text.includes('<i>请求失败: upstream &lt;503&gt;</i>\n'), 'failing sub renders escaped error block');
+  assert.ok(text.includes('<b>Sold Out Promo</b> (RM12): 🔴 额度已尽\n'), 'subsequent healthy sub still renders accurately');
+
+  const posA = text.indexOf('《Sub A》');
+  const posB = text.indexOf('《Sub B》');
+  const posC = text.indexOf('《Sub C》');
+  assert.ok(posA >= 0 && posA < posB && posB < posC, 'rendered blocks must stay in subscription order');
+});
