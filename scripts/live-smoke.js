@@ -8,7 +8,7 @@
 
 const axios = require('axios');
 const { COMMON_HEADERS } = require('../src/config');
-const { fetchMovieByItemKey, fetchMovieSessions, fetchTickets, getTodayBusinessDate } = require('../src/tgv-api');
+const { fetchMovieByItemKey, fetchMovieSessions, fetchTickets, getTodayBusinessDate, movieMetaCache } = require('../src/tgv-api');
 
 const CINEMA = process.env.SMOKE_CINEMA || 'VIV';
 const API_BASE = 'https://api.tgv.com.my/api/boxoffice/v1';
@@ -98,6 +98,7 @@ const RETRY_DELAY_MS = 30000;
   } catch (first) {
     console.error(`attempt 1 failed: ${first.message}; retrying in ${RETRY_DELAY_MS / 1000}s`);
     await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+    movieMetaCache.clear();
     try {
       await main();
     } catch (e) {
